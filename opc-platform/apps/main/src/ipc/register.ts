@@ -29,6 +29,7 @@ import type {
   WeComChannelSettingsPatch,
   QQChannelSettingsPatch,
   MilkyChannelSettingsPatch,
+  OneBotChannelSettingsPatch,
   GitHubChannelSettingsPatch,
   ModelKeyScope,
   ModelOption,
@@ -1404,6 +1405,12 @@ export function registerIpc({
     }
     return channels.updateMilky(raw as MilkyChannelSettingsPatch);
   });
+  ipcMain.handle(IPC.channels.updateOneBot, (_event, raw: unknown) => {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      throw new Error("channels:updateOneBot 参数非法");
+    }
+    return channels.updateOneBot(raw as OneBotChannelSettingsPatch);
+  });
   ipcMain.handle(IPC.channels.updateGitHub, (_event, raw: unknown) => {
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
       throw new Error("channels:updateGitHub 参数非法");
@@ -2739,6 +2746,7 @@ export function registerIpc({
       IPC.channels.updateTelegram,
       IPC.channels.updateQQ,
       IPC.channels.updateMilky,
+      IPC.channels.updateOneBot,
       IPC.channels.updateGitHub,
       IPC.channels.testConnection,
       IPC.channels.listGitHubRepos,

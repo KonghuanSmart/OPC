@@ -17,6 +17,7 @@ import type {
   TelegramChannelSettingsPatch,
   QQChannelSettingsPatch,
   MilkyChannelSettingsPatch,
+  OneBotChannelSettingsPatch,
   TriggerReplyTarget,
   WeComChannelSettingsPatch,
 } from '@opc/shared/domain';
@@ -219,6 +220,16 @@ export class ChannelManager {
     return this.listViews();
   }
 
+  async updateOneBot(patch: OneBotChannelSettingsPatch): Promise<ChannelView[]> {
+    const { connectionChanged } = this.deps.store.updateOneBotConfig(patch);
+    const onebot = this.plugins.get('onebot');
+    if (onebot && connectionChanged && this.started) {
+      await onebot.start(this.buildPluginContext());
+    }
+    this.emitChanged();
+    return this.listViews();
+  }
+
   async updateGitHub(patch: GitHubChannelSettingsPatch): Promise<ChannelView[]> {
     const hadToken = this.deps.store.getGitHubConfig().hasToken;
     const { connectionChanged, watchReposChanged } = this.deps.store.updateGitHubConfig(patch);
@@ -415,6 +426,7 @@ export class ChannelManager {
         senderName: message.senderName,
         author: message.senderName,
         text: message.text,
+        ...(message.replyPreview ? { replyPreview: message.replyPreview } : {}),
         summary: `${summaryPrefix}: ${message.text}`.slice(0, 200),
         attachments: message.attachments,
         replyTarget: message.replyTarget,

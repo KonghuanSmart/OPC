@@ -36,6 +36,8 @@ import type {
   QQChannelView,
   MilkyChannelSettingsPatch,
   MilkyChannelView,
+  OneBotChannelSettingsPatch,
+  OneBotChannelView,
   WeComChannelSettingsPatch,
   WeComChannelView,
   GitHubChannelSettingsPatch,
@@ -223,6 +225,9 @@ function extractGroupEntryId(channelId: ChannelView['id'], address: string): str
   }
   if (channelId === 'milky') {
     return address.replace(/^milky:group:/, '');
+  }
+  if (channelId === 'onebot') {
+    return address.replace(/^onebot:group:/, '');
   }
   if (channelId === 'github') {
     return address.replace(/^github:/, '').replace(/#\d+$/, '');
@@ -2606,6 +2611,273 @@ function MilkyChannelDetail({
   );
 }
 
+function OneBotChannelDetail({
+  onebot,
+  onChannelsUpdate,
+}: {
+  onebot: OneBotChannelView;
+  onChannelsUpdate: (next: ChannelView[]) => void;
+}) {
+  const { t } = useTranslation();
+
+  const [baseUrlDraft, setBaseUrlDraft] = useState(onebot.settings.baseUrl);
+  const [wsUrlDraft, setWsUrlDraft] = useState(onebot.settings.wsUrl);
+  const [accessTokenDraft, setAccessTokenDraft] = useState('');
+  const [savingCredentials, setSavingCredentials] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [testResult, setTestResult] = useState<ChannelConnectionTestResult | null>(null);
+  const { savedNotice, flashSaved, clearSaved } = useSavedNotice();
+
+  useEffect(() => {
+    setBaseUrlDraft(onebot.settings.baseUrl);
+  }, [onebot.settings.baseUrl]);
+
+  useEffect(() => {
+    setWsUrlDraft(onebot.settings.wsUrl);
+  }, [onebot.settings.wsUrl]);
+
+  const onebotDirty =
+    baseUrlDraft.trim() !== onebot.settings.baseUrl ||
+    wsUrlDraft.trim() !== onebot.settings.wsUrl ||
+    accessTokenDraft.trim().length > 0;
+
+  const applyPatch = async (patch: OneBotChannelSettingsPatch) => {
+    const api = window.opc?.channels;
+    if (!api) return;
+    const next = await api.updateOneBot(patch);
+    onChannelsUpdate(next);
+  };
+
+  const handleSaveCredentials = async () => {
+    setSavingCredentials(true);
+    setTestResult(null);
+    clearSaved();
+    try {
+      await applyPatch({
+        baseUrl: baseUrlDraft.trim(),
+        wsUrl: wsUrlDraft.trim(),
+        ...(accessTokenDraft.trim() ? { accessToken: accessTokenDraft.trim() } : {}),
+      });
+      setAccessTokenDraft('');
+      flashSaved();
+    } finally {
+      setSavingCredentials(false);
+    }
+  };
+
+  const handleClearSecret = async () => {
+    setSavingCredentials(true);
+    setTestResult(null);
+    try {
+      await applyPatch({ accessToken: '' });
+      setAccessTokenDraft('');
+    } finally {
+      setSavingCredentials(false);
+    }
+  };
+
+  const handleTestConnection = async () => {
+    const api = window.opc?.channels;
+    if (!api) return;
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const result = await api.testConnection('onebot', {
+        baseUrl: baseUrlDraft.trim(),
+        ...(accessTokenDraft.trim() ? { accessToken: accessTokenDraft.trim() } : {}),
+      });
+      setTestResult(result);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleReconnect = async () => {
+    const api = window.opc?.channels;
+    if (!api) return;
+    setReconnecting(true);
+    try {
+      onChannelsUpdate(await api.reconnect('onebot'));
+    } finally {
+      setReconnecting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <Section
+        title={t('settings.channels.onebot.title')}
+        description={t('settings.channels.onebot.subtitle')}
+        action={
+          <div className="flex items-center gap-2.5">
+            <StatusBadge
+              tone={statusTone(onebot.status.state)}
+              label={t(`settings.channels.state.${onebot.status.state}`)}
+            />
+            {onebot.settings.enabled ? (
+              <button
+                type="button"
+                disabled={reconnecting}
+                onClick={() => void handleReconnect()}
+                className={buttonClass.secondary}
+              >
+                <RefreshCw className={`size-3.5 ${reconnecting ? 'animate-spin' : ''}`} />
+                {t('settings.channels.actions.reconnect')}
+              </button>
+            ) : null}
+            <Toggle
+              checked={onebot.settings.enabled}
+              onChange={(enabled) => void applyPatch({ enabled })}
+              label={t('settings.channels.onebot.enableToggle')}
+            />
+          </div>
+        }
+      >
+        {onebot.status.lastError ? (
+          <div className="border-b border-line px-4 py-3">
+            <Note tone="warn">{onebot.status.lastError}</Note>
+          </div>
+        ) : null}
+
+        {onebot.status.botName ? (
+          <Row label={t('settings.channels.onebot.botIdentity')}>
+            <code className="rounded bg-surface-muted px-1.5 py-0.5 font-mono text-2xs text-ink-secondary">
+              {onebot.status.botName}
+            </code>
+          </Row>
+        ) : null}
+
+        <Row
+          label={t('settings.channels.onebot.baseUrl')}
+          hint={t('settings.channels.onebot.baseUrlHint')}
+          stacked
+        >
+          <TextField
+            ariaLabel={t('settings.channels.onebot.baseUrl')}
+            value={baseUrlDraft}
+            onChange={setBaseUrlDraft}
+            placeholder={t('settings.channels.onebot.baseUrlPlaceholder')}
+            mono
+          />
+        </Row>
+
+        <Row
+          label={t('settings.channels.onebot.wsUrl')}
+          hint={t('settings.channels.onebot.wsUrlHint')}
+          stacked
+        >
+          <TextField
+            ariaLabel={t('settings.channels.onebot.wsUrl')}
+            value={wsUrlDraft}
+            onChange={setWsUrlDraft}
+            placeholder={t('settings.channels.onebot.wsUrlPlaceholder')}
+            mono
+          />
+        </Row>
+
+        <Row
+          label={t('settings.channels.onebot.accessToken')}
+          hint={
+            onebot.settings.hasAccessToken
+              ? t('settings.channels.onebot.accessTokenSavedHint')
+              : t('settings.channels.onebot.accessTokenEmptyHint')
+          }
+          stacked
+        >
+          <div className="flex items-center gap-2">
+            <div className="flex-1">
+              <SecretField
+                ariaLabel={t('settings.channels.onebot.accessToken')}
+                value={accessTokenDraft}
+                onChange={setAccessTokenDraft}
+                placeholder={
+                  onebot.settings.hasAccessToken
+                    ? t('settings.channels.onebot.accessTokenSavedPlaceholder')
+                    : t('settings.channels.onebot.accessTokenPlaceholder')
+                }
+              />
+            </div>
+            {onebot.settings.hasAccessToken ? (
+              <button
+                type="button"
+                disabled={savingCredentials}
+                onClick={() => void handleClearSecret()}
+                className={buttonClass.danger}
+              >
+                {t('settings.channels.actions.clearSecret')}
+              </button>
+            ) : null}
+          </div>
+        </Row>
+
+        <ChannelSaveRow
+          testing={testing}
+          saving={savingCredentials}
+          dirty={onebotDirty}
+          savedNotice={savedNotice}
+          onTest={() => void handleTestConnection()}
+          onSave={() => void handleSaveCredentials()}
+        />
+
+        {testResult ? (
+          <div className="border-t border-line px-4 py-3">
+            <Note tone={testResult.ok ? 'info' : 'warn'}>
+              <div className="space-y-1">
+                <div>
+                  {testResult.ok
+                    ? t('settings.channels.testSuccess', {
+                        bot: testResult.botName ?? 'OneBot',
+                        ms: testResult.latencyMs,
+                      })
+                    : t('settings.channels.testFailed', {
+                        error: testResult.error ?? 'Unknown error',
+                      })}
+                </div>
+                {testResult.detail ? (
+                  <div className="text-2xs text-ink-tertiary">{testResult.detail}</div>
+                ) : null}
+              </div>
+            </Note>
+          </div>
+        ) : null}
+      </Section>
+
+      <ChannelAccessSection
+        channelId="onebot"
+        access={onebot.settings.access}
+        pendingPairings={onebot.pendingPairings}
+        knownTargets={onebot.knownTargets}
+        dmPlaceholder={t('settings.channels.onebot.addDmPlaceholder')}
+        groupPlaceholder={t('settings.channels.onebot.addGroupPlaceholder')}
+        onPatchAccess={(access) => applyPatch({ access })}
+      />
+
+      <Section
+        title={t('settings.channels.behavior.title')}
+        description={t('settings.channels.behavior.desc')}
+      >
+        <Row
+          label={t('settings.channels.behavior.mirrorLabel')}
+          hint={t('settings.channels.onebot.mirrorHint')}
+        >
+          <Toggle
+            checked={onebot.settings.mirrorToDesktop}
+            onChange={(mirrorToDesktop) => void applyPatch({ mirrorToDesktop })}
+            label={t('settings.channels.behavior.mirrorLabel')}
+          />
+        </Row>
+      </Section>
+
+      <ChannelTargetsSection
+        channelId="onebot"
+        targets={onebot.knownTargets}
+        emptyText={t('settings.channels.onebot.targetsEmpty')}
+      />
+    </div>
+  );
+}
+
 function GitHubChannelDetail({
   github,
   onChannelsUpdate,
@@ -3418,6 +3690,7 @@ const CHANNEL_PAGE_LABEL_KEY: Record<ChannelView['id'], string> = {
   telegram: 'settings.page.channelTelegram',
   qq: 'settings.page.channelQQ',
   milky: 'settings.page.channelMilky',
+  onebot: 'settings.page.channelOnebot',
   github: 'settings.page.channelGitHub',
 };
 
@@ -3532,6 +3805,10 @@ export function ChannelsPage({
 
       {activeChannel?.id === 'milky' ? (
         <MilkyChannelDetail milky={activeChannel} onChannelsUpdate={handleChannelsUpdate} />
+      ) : null}
+
+      {activeChannel?.id === 'onebot' ? (
+        <OneBotChannelDetail onebot={activeChannel} onChannelsUpdate={handleChannelsUpdate} />
       ) : null}
 
       {activeChannel?.id === 'github' ? (

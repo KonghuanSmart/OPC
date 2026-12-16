@@ -14,6 +14,7 @@ import { matchProjectInText, parseProjectMappings, type ProjectAliasMapping } fr
 
 export const PIDECK_BRIDGE_OWNER_QQ = '2296794234';
 export const PIDECK_BRIDGE_OWNER_ADDRESS = `milky:dm:${PIDECK_BRIDGE_OWNER_QQ}`;
+export const PIDECK_BRIDGE_ONEBOT_ADDRESS = `onebot:dm:${PIDECK_BRIDGE_OWNER_QQ}`;
 
 const STATE_VERSION = 1;
 const MAX_MESSAGE_LINKS = 500;
@@ -68,7 +69,7 @@ export interface PiDeckBridgeDeps {
   statePath: string;
   appDataDir: string;
   readUserDoc: () => string;
-  sendDm: (text: string) => Promise<{ ok: boolean; messageId?: string; error?: string }>;
+  sendDm: (text: string, address?: string) => Promise<{ ok: boolean; messageId?: string; error?: string }>;
   fetchImpl?: typeof fetch;
 }
 
@@ -328,6 +329,7 @@ export class PiDeckBridge {
   private readonly lastNoticeAt = new Map<string, number>();
   private connectionIssueLogged = false;
   private polling = false;
+  private activeDmAddress: string | null = null;
 
   constructor(private readonly deps: PiDeckBridgeDeps) {
     this.client = new PideckClient({
@@ -411,10 +413,12 @@ export class PiDeckBridge {
   }
 
   async handleDirectMessage(message: ChannelInboundMessage): Promise<boolean> {
-    if (message.channelId !== 'milky' || message.chatKind !== 'p2p') return false;
+    if (message.chatKind !== 'p2p') return false;
+    if (message.channelId !== 'milky' && message.channelId !== 'onebot') return false;
     if (message.senderId !== PIDECK_BRIDGE_OWNER_QQ) return false;
     const text = message.text.trim();
     if (!text) return true;
+    this.activeDmAddress = message.replyTarget.address;
     try {
       await this.processDm(text, message);
     } catch (error) {
@@ -569,7 +573,7 @@ export class PiDeckBridge {
     } else {
       lines.push('', '直接回复这条消息即可作答。');
     }
-    const result = await this.deps.sendDm(lines.join('\n'));
+    const result = await this.sendDm(lines.join('\n'));
     if (!result.ok) {
       console.warn('[pideck] 发送待回答提问失败', result.error ?? '未知错误');
       return false;
@@ -610,7 +614,7 @@ export class PiDeckBridge {
       typeof last.id === 'string' && last.id ? last.id : `${last.timestamp ?? ''}:${hashText(body)}`;
     if (this.state.notifiedMessages[sessionId] === messageKey) return;
     const text = `${this.labelFor(sessionId)}\n${truncate(body, NOTIFICATION_BODY_LIMIT)}`;
-    const result = await this.deps.sendDm(text);
+    const result = await this.sendDm(text);
     if (!result.ok) {
       console.warn('[pideck] 发送会话完成通知失败', result.error ?? '未知错误');
       return;
@@ -1063,8 +1067,14 @@ export class PiDeckBridge {
     pruneRecord(this.state.messageToSession, MAX_MESSAGE_LINKS);
   }
 
+  private sendDm(text: string) {
+    return this.activeDmAddress
+      ? this.deps.sendDm(text, this.activeDmAddress)
+      : this.deps.sendDm(text);
+  }
+
   private async sendWithSession(text: string, sessionId: string): Promise<boolean> {
-    const result = await this.deps.sendDm(text);
+    const result = await this.sendDm(text);
     if (!result.ok) {
       console.warn('[pideck] 发送 QQ 消息失败', result.error ?? '未知错误');
       this.persist();
@@ -1077,7 +1087,7 @@ export class PiDeckBridge {
   }
 
   private async sendPlain(text: string): Promise<boolean> {
-    const result = await this.deps.sendDm(text);
+    const result = await this.sendDm(text);
     if (!result.ok) {
       console.warn('[pideck] 发送 QQ 消息失败', result.error ?? '未知错误');
       return false;
@@ -1129,7 +1139,7 @@ export class PiDeckBridge {
     const last = this.lastNoticeAt.get(key) ?? 0;
     if (now - last < FAILURE_NOTICE_INTERVAL_MS) return;
     this.lastNoticeAt.set(key, now);
-    const result = await this.deps.sendDm(text);
+    const result = await this.sendDm(text);
     if (!result.ok) {
       console.warn('[pideck] 发送错误提示到 QQ 失败', result.error ?? '未知错误');
     }

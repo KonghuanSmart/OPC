@@ -2617,6 +2617,24 @@ export interface MilkyChannelSettingsPatch {
   access?: Partial<ChannelAccessConfig>;
 }
 
+export interface OneBotChannelSettingsView {
+  enabled: boolean;
+  baseUrl: string;
+  wsUrl: string;
+  hasAccessToken: boolean;
+  mirrorToDesktop: boolean;
+  access: ChannelAccessConfig;
+}
+
+export interface OneBotChannelSettingsPatch {
+  enabled?: boolean;
+  baseUrl?: string;
+  wsUrl?: string;
+  accessToken?: string;
+  mirrorToDesktop?: boolean;
+  access?: Partial<ChannelAccessConfig>;
+}
+
 export type GitHubPollingMode = 'notifications_and_repos' | 'repos_only';
 
 export interface GitHubEventToggles {
@@ -2739,6 +2757,11 @@ export interface MilkyChannelView extends ChannelViewBase {
   settings: MilkyChannelSettingsView;
 }
 
+export interface OneBotChannelView extends ChannelViewBase {
+  id: 'onebot';
+  settings: OneBotChannelSettingsView;
+}
+
 export type ChannelView =
   | FeishuChannelView
   | DingTalkChannelView
@@ -2747,6 +2770,7 @@ export type ChannelView =
   | TelegramChannelView
   | QQChannelView
   | MilkyChannelView
+  | OneBotChannelView
   | GitHubChannelView;
 
 export interface ChannelConnectionTestResult {

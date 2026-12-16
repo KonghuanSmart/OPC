@@ -608,7 +608,7 @@ const ZH_CONTENT: GuideLocaleContent = {
       ],
       tips: ['企业微信同一 BotID 仅能维持 1 路长连接；访问 Slack / Telegram 受限时系统会自动使用「网络与代理」通道。'],
       faqIds: ['faq-channels-public-ip'],
-      keywords: ['飞书', 'feishu', 'lark', '钉钉', 'dingtalk', 'slack', '企业微信', 'wecom', 'telegram', 'qq', 'qqbot', 'milky', 'yogurt', 'github', '渠道', '机器人', 'pat', '长连接', '安卓', 'android', '手机', '远程连接', '扫码', 'tailscale', '浏览器接管'],
+      keywords: ['飞书', 'feishu', 'lark', '钉钉', 'dingtalk', 'slack', '企业微信', 'wecom', 'telegram', 'qq', 'qqbot', 'milky', 'yogurt', 'onebot', 'deepsuki', 'github', '渠道', '机器人', 'pat', '长连接', '安卓', 'android', '手机', '远程连接', '扫码', 'tailscale', '浏览器接管'],
       targets: [
         { label: '手机远程连接', to: '/settings?page=remote' },
         { label: '飞书', to: '/settings?page=channelFeishu' },
@@ -618,6 +618,7 @@ const ZH_CONTENT: GuideLocaleContent = {
         { label: 'Telegram', to: '/settings?page=channelTelegram' },
         { label: 'QQ 机器人', to: '/settings?page=channelQQ' },
         { label: 'Milky / Yogurt', to: '/settings?page=channelMilky' },
+        { label: 'OneBot v11', to: '/settings?page=channelOnebot' },
         { label: 'GitHub', to: '/settings?page=channelGitHub' },
       ],
     },
@@ -1414,7 +1415,7 @@ const EN_CONTENT: GuideLocaleContent = {
       ],
       tips: ['WeCom limits each BotID to 1 concurrent socket; Slack & Telegram automatically respect Network & proxy.'],
       faqIds: ['faq-channels-public-ip'],
-      keywords: ['feishu', 'lark', 'dingtalk', 'slack', 'wecom', 'telegram', 'qq', 'qqbot', 'milky', 'yogurt', 'github', 'channel', 'pat', 'socket', 'android', 'mobile', 'remote', 'qr', 'tailscale', 'browser takeover'],
+      keywords: ['feishu', 'lark', 'dingtalk', 'slack', 'wecom', 'telegram', 'qq', 'qqbot', 'milky', 'yogurt', 'onebot', 'deepsuki', 'github', 'channel', 'pat', 'socket', 'android', 'mobile', 'remote', 'qr', 'tailscale', 'browser takeover'],
       targets: [
         { label: 'Android Remote Control', to: '/settings?page=remote' },
         { label: 'Feishu', to: '/settings?page=channelFeishu' },
@@ -1424,6 +1425,7 @@ const EN_CONTENT: GuideLocaleContent = {
         { label: 'Telegram', to: '/settings?page=channelTelegram' },
         { label: 'QQ Bot', to: '/settings?page=channelQQ' },
         { label: 'Milky / Yogurt', to: '/settings?page=channelMilky' },
+        { label: 'OneBot v11', to: '/settings?page=channelOnebot' },
         { label: 'GitHub', to: '/settings?page=channelGitHub' },
       ],
     },

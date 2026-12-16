@@ -94,6 +94,7 @@ import type {
   WeComChannelSettingsPatch,
   QQChannelSettingsPatch,
   MilkyChannelSettingsPatch,
+  OneBotChannelSettingsPatch,
   GitHubChannelSettingsPatch,
 } from "./domain";
 import type { OcrSettings } from "./ocr";
@@ -217,6 +218,7 @@ export const IPC = {
     updateTelegram: "channels:updateTelegram",
     updateQQ: "channels:updateQQ",
     updateMilky: "channels:updateMilky",
+    updateOneBot: "channels:updateOneBot",
     updateGitHub: "channels:updateGitHub",
     testConnection: "channels:testConnection",
     listGitHubRepos: "channels:listGitHubRepos",
@@ -1160,6 +1162,7 @@ export interface ChannelsBridge {
   updateTelegram(patch: TelegramChannelSettingsPatch): Promise<ChannelView[]>;
   updateQQ(patch: QQChannelSettingsPatch): Promise<ChannelView[]>;
   updateMilky(patch: MilkyChannelSettingsPatch): Promise<ChannelView[]>;
+  updateOneBot(patch: OneBotChannelSettingsPatch): Promise<ChannelView[]>;
   updateGitHub(patch: GitHubChannelSettingsPatch): Promise<ChannelView[]>;
   testConnection(
     channelId: string,

@@ -12,6 +12,7 @@ import { formatDingTalkAddress, parseDingTalkAddress } from './dingtalk/dingtalk
 import { formatFeishuAddress, parseFeishuAddress } from './feishu/feishuFormat';
 import { parseGitHubAddress } from './github/githubFormat';
 import { formatMilkyAddress, parseMilkyAddress } from './milky/milkyFormat';
+import { formatOneBotAddress, parseOneBotAddress } from './onebot/onebotFormat';
 import { formatQQAddress, parseQQAddress } from './qq/qqFormat';
 import { formatSlackAddress, parseSlackAddress } from './slack/slackFormat';
 import type { ChannelStore } from './store';
@@ -352,6 +353,27 @@ export function createLazyChannelPlugins(store: ChannelStore): ChannelPlugin[] {
       load: async () => {
         const { MilkyPlugin } = await import('./milky/milkyPlugin');
         return new MilkyPlugin(store);
+      },
+    }),
+    new LazyChannelPlugin({
+      id: 'onebot',
+      name: 'OneBot v11 / DeepSuki',
+      transport: 'socket',
+      isConfigured: () => Boolean(store.getOneBotConfig().baseUrl),
+      isEnabled: () => store.getOneBotConfig().enabled,
+      shouldMirrorToDesktop: () => store.getOneBotConfig().mirrorToDesktop,
+      getAccessConfig: () => store.getOneBotConfig().access,
+      getSettingsView: () => store.getOneBotSettingsView(),
+      matchesAddress: (address) => parseOneBotAddress(address) !== null,
+      formatTargetAddress: (chatKind, ids) => {
+        const targetId =
+          chatKind === 'group' ? ids.chatId || ids.senderId : ids.senderId || ids.chatId;
+        return formatOneBotAddress(chatKind, targetId);
+      },
+      extractDisplayChatId: (address) => parseOneBotAddress(address)?.targetId ?? address,
+      load: async () => {
+        const { OneBotPlugin } = await import('./onebot/onebotPlugin');
+        return new OneBotPlugin(store);
       },
     }),
     new LazyChannelPlugin({

@@ -24,6 +24,7 @@ export const SETTINGS_PAGE_IDS = [
   'channelTelegram',
   'channelQQ',
   'channelMilky',
+  'channelOnebot',
   'channelGitHub',
   'remote',
   'llm',

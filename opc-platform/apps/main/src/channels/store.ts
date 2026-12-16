@@ -19,11 +19,14 @@ import type {
   QQChannelSettingsView,
   MilkyChannelSettingsPatch,
   MilkyChannelSettingsView,
+  OneBotChannelSettingsPatch,
+  OneBotChannelSettingsView,
   WeComChannelSettingsPatch,
   WeComChannelSettingsView,
 } from '@opc/shared/domain';
 import { decryptSecret, encryptSecret } from '../models/keyCipher';
 import { DEFAULT_MILKY_BASE_URL } from './milky/milkyFormat';
+import { DEFAULT_ONEBOT_BASE_URL, DEFAULT_ONEBOT_WS_URL } from './onebot/onebotFormat';
 
 const FEISHU_CONFIG_KEY = 'channels.feishu.config';
 const FEISHU_SECRET_KEY = 'channels.feishu.secret';
@@ -40,6 +43,8 @@ const QQ_CONFIG_KEY = 'channels.qq.config';
 const QQ_SECRET_KEY = 'channels.qq.secret';
 const MILKY_CONFIG_KEY = 'channels.milky.config';
 const MILKY_ACCESS_TOKEN_KEY = 'channels.milky.accessToken';
+const ONEBOT_CONFIG_KEY = 'channels.onebot.config';
+const ONEBOT_ACCESS_TOKEN_KEY = 'channels.onebot.accessToken';
 const GITHUB_CONFIG_KEY = 'channels.github.config';
 const GITHUB_TOKEN_KEY = 'channels.github.token';
 const GITHUB_NOTIFICATIONS_TOKEN_KEY = 'channels.github.notificationsToken';
@@ -74,6 +79,10 @@ export interface QQInternalConfig extends QQChannelSettingsView {
 }
 
 export interface MilkyInternalConfig extends MilkyChannelSettingsView {
+  accessToken: string;
+}
+
+export interface OneBotInternalConfig extends OneBotChannelSettingsView {
   accessToken: string;
 }
 
@@ -135,6 +144,14 @@ interface StoredQQConfig {
 interface StoredMilkyConfig {
   enabled?: boolean;
   baseUrl?: string;
+  mirrorToDesktop?: boolean;
+  access?: Partial<ChannelAccessConfig>;
+}
+
+interface StoredOneBotConfig {
+  enabled?: boolean;
+  baseUrl?: string;
+  wsUrl?: string;
   mirrorToDesktop?: boolean;
   access?: Partial<ChannelAccessConfig>;
 }
@@ -767,6 +784,81 @@ export class ChannelStore {
     };
   }
 
+  getOneBotConfig(): OneBotInternalConfig {
+    const stored = this.readJson<StoredOneBotConfig>(ONEBOT_CONFIG_KEY, {});
+    const accessToken = this.readEncryptedSecret(ONEBOT_ACCESS_TOKEN_KEY);
+    const baseUrl =
+      typeof stored.baseUrl === 'string' ? stored.baseUrl.trim().replace(/\/+$/, '') : '';
+    const wsUrl = typeof stored.wsUrl === 'string' ? stored.wsUrl.trim() : '';
+    return {
+      enabled: typeof stored.enabled === 'boolean' ? stored.enabled : false,
+      baseUrl: baseUrl || DEFAULT_ONEBOT_BASE_URL,
+      wsUrl: wsUrl || DEFAULT_ONEBOT_WS_URL,
+      hasAccessToken: accessToken.length > 0,
+      accessToken,
+      mirrorToDesktop:
+        typeof stored.mirrorToDesktop === 'boolean' ? stored.mirrorToDesktop : true,
+      access: normalizeAccess(stored.access),
+    };
+  }
+
+  getOneBotSettingsView(): OneBotChannelSettingsView {
+    const full = this.getOneBotConfig();
+    return {
+      enabled: full.enabled,
+      baseUrl: full.baseUrl,
+      wsUrl: full.wsUrl,
+      hasAccessToken: full.hasAccessToken,
+      mirrorToDesktop: full.mirrorToDesktop,
+      access: full.access,
+    };
+  }
+
+  updateOneBotConfig(patch: OneBotChannelSettingsPatch): { connectionChanged: boolean } {
+    const current = this.getOneBotConfig();
+    const nextEnabled = typeof patch.enabled === 'boolean' ? patch.enabled : current.enabled;
+    const nextBaseUrl =
+      typeof patch.baseUrl === 'string'
+        ? patch.baseUrl.trim().replace(/\/+$/, '') || DEFAULT_ONEBOT_BASE_URL
+        : current.baseUrl;
+    const nextWsUrl =
+      typeof patch.wsUrl === 'string'
+        ? patch.wsUrl.trim() || DEFAULT_ONEBOT_WS_URL
+        : current.wsUrl;
+    const nextMirror =
+      typeof patch.mirrorToDesktop === 'boolean'
+        ? patch.mirrorToDesktop
+        : current.mirrorToDesktop;
+    const nextAccess = normalizeAccess({
+      ...current.access,
+      ...(patch.access ?? {}),
+    });
+
+    let tokenChanged = false;
+    if (patch.accessToken !== undefined) {
+      const nextToken = patch.accessToken.trim();
+      tokenChanged = nextToken !== current.accessToken;
+      this.writeEncryptedSecret(ONEBOT_ACCESS_TOKEN_KEY, nextToken);
+    }
+
+    const storedPayload: StoredOneBotConfig = {
+      enabled: nextEnabled,
+      baseUrl: nextBaseUrl,
+      wsUrl: nextWsUrl,
+      mirrorToDesktop: nextMirror,
+      access: nextAccess,
+    };
+    this.writeSetting(ONEBOT_CONFIG_KEY, JSON.stringify(storedPayload));
+
+    return {
+      connectionChanged:
+        nextEnabled !== current.enabled ||
+        nextBaseUrl !== current.baseUrl ||
+        nextWsUrl !== current.wsUrl ||
+        tokenChanged,
+    };
+  }
+
   getTelegramSettingsView(): TelegramChannelSettingsView {
     const full = this.getTelegramConfig();
     return {
@@ -1102,6 +1194,15 @@ export class ChannelStore {
           },
         });
       }
+    } else if (target.channelId === 'onebot') {
+      const config = this.getOneBotConfig();
+      if (!config.access.dmAllowlist.includes(target.senderId)) {
+        this.updateOneBotConfig({
+          access: {
+            dmAllowlist: [...config.access.dmAllowlist, target.senderId],
+          },
+        });
+      }
     } else if (target.channelId === 'github') {
       const config = this.getGitHubConfig();
       if (!config.access.dmAllowlist.includes(target.senderId)) {
@@ -1225,6 +1326,24 @@ export class ChannelStore {
         return;
       }
       this.updateMilkyConfig({
+        access: {
+          groupAllowlist: config.access.groupAllowlist.filter((id) => id !== entryId),
+        },
+      });
+      return;
+    }
+
+    if (channelId === 'onebot') {
+      const config = this.getOneBotConfig();
+      if (kind === 'dm') {
+        this.updateOneBotConfig({
+          access: {
+            dmAllowlist: config.access.dmAllowlist.filter((id) => id !== entryId),
+          },
+        });
+        return;
+      }
+      this.updateOneBotConfig({
         access: {
           groupAllowlist: config.access.groupAllowlist.filter((id) => id !== entryId),
         },

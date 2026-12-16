@@ -38,14 +38,17 @@ export interface WatchRuleInput {
   createdBy: string;
 }
 
-export function groupTargetAddress(groupId: string): string {
-  return `${GROUP_TARGET_PREFIX}${groupId}`;
+export function groupTargetAddress(groupId: string, channelId: 'milky' | 'onebot' = 'milky'): string {
+  return channelId === 'onebot' ? `onebot:group:${groupId}` : `${GROUP_TARGET_PREFIX}${groupId}`;
 }
 
 export function targetGroupId(targetAddress: string): string {
-  return targetAddress.startsWith(GROUP_TARGET_PREFIX)
-    ? targetAddress.slice(GROUP_TARGET_PREFIX.length)
-    : targetAddress;
+  for (const prefix of [GROUP_TARGET_PREFIX, 'onebot:group:']) {
+    if (targetAddress.startsWith(prefix)) {
+      return targetAddress.slice(prefix.length);
+    }
+  }
+  return targetAddress;
 }
 
 function createDefaultFile(): WatchRulesFile {

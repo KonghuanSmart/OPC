@@ -450,6 +450,8 @@ export function composeInput(
         );
       }
       if (body) lines.push(indent(spillText(body, `recall ${event.id}`, perItem)));
+      const replyPreview = replyPreviewOfPayload(event.payload);
+      if (replyPreview) lines.push(indent(`引用消息：${replyPreview}`));
       const attachments = attachmentsOfPayload(event.payload);
       if (attachments.length > 0) {
         lines.push(
@@ -586,6 +588,11 @@ function replyTargetOf(payload: Record<string, unknown>): string | null {
   if (!value || typeof value !== 'object') return null;
   const address = (value as { address?: unknown }).address;
   return typeof address === 'string' && address.trim() ? address.trim() : null;
+}
+
+function replyPreviewOfPayload(payload: Record<string, unknown>): string | null {
+  const value = payload.replyPreview;
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
 function indent(text: string): string {

@@ -18,6 +18,7 @@ const CHANNEL_ICON_SRC: Record<Exclude<ChannelBrandId, 'github'>, string> = {
   telegram: telegramSvg,
   qq: qqSvg,
   milky: qqSvg,
+  onebot: qqSvg,
   remote: remoteSvg,
 };
 
