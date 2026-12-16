@@ -230,6 +230,7 @@ export function SettingsShell() {
         { id: 'channelWecom', label: t('settings.page.channelWecom'), channelId: 'wecom' },
         { id: 'channelTelegram', label: t('settings.page.channelTelegram'), channelId: 'telegram' },
         { id: 'channelQQ', label: t('settings.page.channelQQ'), channelId: 'qq' },
+        { id: 'channelMilky', label: t('settings.page.channelMilky'), channelId: 'milky' },
         { id: 'channelGitHub', label: t('settings.page.channelGitHub'), channelId: 'github' },
       ],
     },
@@ -354,6 +355,15 @@ export function SettingsShell() {
         return (
           <ChannelsPage
             channelId="qq"
+            channels={channelViews}
+            loading={!channelsLoaded}
+            onChannelsUpdate={setChannelViews}
+          />
+        );
+      case 'channelMilky':
+        return (
+          <ChannelsPage
+            channelId="milky"
             channels={channelViews}
             loading={!channelsLoaded}
             onChannelsUpdate={setChannelViews}

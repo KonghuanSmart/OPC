@@ -541,6 +541,7 @@
       "channelWecom": "企业微信",
       "channelTelegram": "Telegram",
       "channelQQ": "QQ 机器人",
+      "channelMilky": "Milky / Yogurt",
       "channelGitHub": "GitHub",
       "remote": "手机远程连接",
       "triage": "事件调度",
@@ -1927,6 +1928,24 @@
         "addGroupPlaceholder": "输入 QQ 群的 OpenID（group_openid）",
         "mirrorHint": "开启后，来自 QQ 的问题及 Buddy 的外部回复也会实时记录到桌面端主对话，便于随时切换设备衔接。",
         "targetsEmpty": "尚无已记录的 QQ 会话。在 QQ 私聊或群里 `@机器人` 发送消息后会自动出现在这里。"
+      },
+      "milky": {
+        "title": "Milky / Yogurt（QQ 协议端）",
+        "subtitle": "通过 Milky 协议的 /event WebSocket 与 /api 接口对接本机 Yogurt，收发 QQ 私聊与群聊消息。",
+        "enableToggle": "启用 Milky 渠道",
+        "botIdentity": "当前登录账号",
+        "baseUrl": "协议端地址（Base URL）",
+        "baseUrlHint": "默认 http://127.0.0.1:3000；如 Yogurt 配置了路径前缀，请一并写入地址。",
+        "baseUrlPlaceholder": "http://127.0.0.1:3000",
+        "accessToken": "Access Token（可选）",
+        "accessTokenSavedHint": "Access Token 已使用系统钥匙串加密保存在本机，不会回传明文；留空保持不变，输入新值可覆盖。",
+        "accessTokenEmptyHint": "可选：仅在 Yogurt 配置了 milky.http.accessToken 时填写。",
+        "accessTokenSavedPlaceholder": "••••••••（已安全保存，留空则保持不变）",
+        "accessTokenPlaceholder": "粘贴 Milky 协议端的 Access Token",
+        "addDmPlaceholder": "输入 QQ 号（私聊好友）",
+        "addGroupPlaceholder": "输入 QQ 群号",
+        "mirrorHint": "开启后，来自 Milky 的问题及 Buddy 的外部回复也会实时记录到桌面端主对话，便于随时切换设备衔接。",
+        "targetsEmpty": "尚无已记录的 Milky 会话。在 QQ 私聊或群里与机器人对话后会自动出现在这里。"
       },
       "github": {
         "title": "GitHub（通知轮询 + 内置研发工具）",

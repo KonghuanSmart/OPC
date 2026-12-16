@@ -2601,6 +2601,22 @@ export interface QQChannelSettingsPatch {
   access?: Partial<ChannelAccessConfig>;
 }
 
+export interface MilkyChannelSettingsView {
+  enabled: boolean;
+  baseUrl: string;
+  hasAccessToken: boolean;
+  mirrorToDesktop: boolean;
+  access: ChannelAccessConfig;
+}
+
+export interface MilkyChannelSettingsPatch {
+  enabled?: boolean;
+  baseUrl?: string;
+  accessToken?: string;
+  mirrorToDesktop?: boolean;
+  access?: Partial<ChannelAccessConfig>;
+}
+
 export type GitHubPollingMode = 'notifications_and_repos' | 'repos_only';
 
 export interface GitHubEventToggles {
@@ -2655,6 +2671,8 @@ export interface ChannelTestDraft {
   botId?: string;
   secret?: string;
   apiBaseUrl?: string;
+  baseUrl?: string;
+  accessToken?: string;
   token?: string;
   notificationsToken?: string;
 }
@@ -2716,6 +2734,11 @@ export interface QQChannelView extends ChannelViewBase {
   settings: QQChannelSettingsView;
 }
 
+export interface MilkyChannelView extends ChannelViewBase {
+  id: 'milky';
+  settings: MilkyChannelSettingsView;
+}
+
 export type ChannelView =
   | FeishuChannelView
   | DingTalkChannelView
@@ -2723,6 +2746,7 @@ export type ChannelView =
   | WeComChannelView
   | TelegramChannelView
   | QQChannelView
+  | MilkyChannelView
   | GitHubChannelView;
 
 export interface ChannelConnectionTestResult {

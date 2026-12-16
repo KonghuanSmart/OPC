@@ -23,6 +23,7 @@ export const SETTINGS_PAGE_IDS = [
   'channelWecom',
   'channelTelegram',
   'channelQQ',
+  'channelMilky',
   'channelGitHub',
   'remote',
   'llm',

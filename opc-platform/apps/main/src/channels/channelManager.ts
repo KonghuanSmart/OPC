@@ -16,6 +16,7 @@ import type {
   SlackChannelSettingsPatch,
   TelegramChannelSettingsPatch,
   QQChannelSettingsPatch,
+  MilkyChannelSettingsPatch,
   TriggerReplyTarget,
   WeComChannelSettingsPatch,
 } from '@opc/shared/domain';
@@ -55,6 +56,8 @@ export interface ChannelManagerDeps {
   onGitHubAvailabilityChanged?: () => void;
   resolveTaskArtifactPath?: (taskId: string | undefined, relPath: string) => string | null;
   onPairingRequest?: (request: ChannelPairingRequest, channelName: string) => void;
+  interceptDirectMessage?: (message: ChannelInboundMessage) => Promise<boolean> | boolean;
+  interceptGroupMessage?: (message: ChannelInboundMessage) => boolean;
 }
 
 interface PendingThinkingEntry {
@@ -206,6 +209,16 @@ export class ChannelManager {
     return this.listViews();
   }
 
+  async updateMilky(patch: MilkyChannelSettingsPatch): Promise<ChannelView[]> {
+    const { connectionChanged } = this.deps.store.updateMilkyConfig(patch);
+    const milky = this.plugins.get('milky');
+    if (milky && connectionChanged && this.started) {
+      await milky.start(this.buildPluginContext());
+    }
+    this.emitChanged();
+    return this.listViews();
+  }
+
   async updateGitHub(patch: GitHubChannelSettingsPatch): Promise<ChannelView[]> {
     const hadToken = this.deps.store.getGitHubConfig().hasToken;
     const { connectionChanged, watchReposChanged } = this.deps.store.updateGitHubConfig(patch);
@@ -341,6 +354,16 @@ export class ChannelManager {
       title: message.chatTitle || message.senderName,
       lastActiveAt: message.timestamp,
     });
+
+    if (this.deps.interceptDirectMessage && (await this.deps.interceptDirectMessage(message))) {
+      this.emitChanged();
+      return;
+    }
+
+    if (this.deps.interceptGroupMessage?.(message)) {
+      this.emitChanged();
+      return;
+    }
 
     const decision = evaluateChannelAccess(message, plugin.getAccessConfig());
 
@@ -485,6 +508,7 @@ export class ChannelManager {
     target: TriggerReplyTarget,
     response: RouterResponse,
     fallbackText = '',
+    options?: { forceImage?: boolean },
   ): Promise<{ ok: boolean; error?: string }> {
     const plugin = this.findPluginByAddress(target.address, target.adapterId);
     if (!plugin) {
@@ -500,6 +524,7 @@ export class ChannelManager {
       blocks: response.blocks,
       ...(target.messageId ? { replyToMessageId: target.messageId } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
+      ...(options?.forceImage ? { forceImage: true } : {}),
     });
 
     if (result.ok) {
@@ -532,6 +557,8 @@ export class ChannelManager {
     address: string;
     text: string;
     filePaths?: string[];
+    mentions?: string[];
+    forceImage?: boolean;
   }): Promise<{ ok: boolean; messageId?: string; error?: string }> {
     const plugin = this.findPluginByAddress(input.address);
     if (!plugin) {
@@ -543,6 +570,8 @@ export class ChannelManager {
       address: input.address,
       text: input.text,
       ...(attachments.length > 0 ? { attachments } : {}),
+      ...(input.mentions && input.mentions.length > 0 ? { mentions: input.mentions } : {}),
+      ...(input.forceImage ? { forceImage: true } : {}),
     });
 
     if (result.ok) {

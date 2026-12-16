@@ -28,6 +28,7 @@ import type {
   TelegramChannelSettingsPatch,
   WeComChannelSettingsPatch,
   QQChannelSettingsPatch,
+  MilkyChannelSettingsPatch,
   GitHubChannelSettingsPatch,
   ModelKeyScope,
   ModelOption,
@@ -1397,6 +1398,12 @@ export function registerIpc({
     }
     return channels.updateQQ(raw as QQChannelSettingsPatch);
   });
+  ipcMain.handle(IPC.channels.updateMilky, (_event, raw: unknown) => {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      throw new Error("channels:updateMilky 参数非法");
+    }
+    return channels.updateMilky(raw as MilkyChannelSettingsPatch);
+  });
   ipcMain.handle(IPC.channels.updateGitHub, (_event, raw: unknown) => {
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
       throw new Error("channels:updateGitHub 参数非法");
@@ -2731,6 +2738,7 @@ export function registerIpc({
       IPC.channels.updateWeCom,
       IPC.channels.updateTelegram,
       IPC.channels.updateQQ,
+      IPC.channels.updateMilky,
       IPC.channels.updateGitHub,
       IPC.channels.testConnection,
       IPC.channels.listGitHubRepos,

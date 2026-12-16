@@ -149,18 +149,24 @@ function renderBlockAsWeComMarkdown(block: ChatContentBlock): string {
   }
 }
 
-export function buildWeComOutboundMessages(
+export function renderWeComOutboundText(
   blocks?: readonly ChatContentBlock[],
   fallbackText?: string,
-): string[] {
+): string {
   const renderedBlocks = (blocks ?? [])
     .map((block) => renderBlockAsWeComMarkdown(block))
     .filter((text) => text.length > 0);
 
-  const combined =
-    renderedBlocks.length > 0
-      ? renderedBlocks.join('\n\n')
-      : withoutDesktopMediaUrls((fallbackText ?? '').trim()).trim();
+  return renderedBlocks.length > 0
+    ? renderedBlocks.join('\n\n')
+    : withoutDesktopMediaUrls((fallbackText ?? '').trim()).trim();
+}
+
+export function buildWeComOutboundMessages(
+  blocks?: readonly ChatContentBlock[],
+  fallbackText?: string,
+): string[] {
+  const combined = renderWeComOutboundText(blocks, fallbackText);
 
   if (!combined) return [];
   return splitUtf8Chunks(combined, WECOM_MAX_MARKDOWN_BYTES);

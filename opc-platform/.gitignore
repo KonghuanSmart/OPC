@@ -17,6 +17,7 @@ release/
 # Local runtime data (daemon-owned; never commit).
 # Anchored on purpose: a bare `data/` also matched apps/main/src/data, which is source.
 /data/
+.local/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm

@@ -102,6 +102,7 @@ import type {
   TelegramChannelSettingsPatch,
   WeComChannelSettingsPatch,
   QQChannelSettingsPatch,
+  MilkyChannelSettingsPatch,
   GitHubChannelSettingsPatch,
   GitHubRepoListResult,
 } from "@opc/shared/domain";
@@ -476,6 +477,8 @@ const bridge: OpcBridge = {
       ipcRenderer.invoke(IPC.channels.updateTelegram, patch) as Promise<ChannelView[]>,
     updateQQ: (patch: QQChannelSettingsPatch) =>
       ipcRenderer.invoke(IPC.channels.updateQQ, patch) as Promise<ChannelView[]>,
+    updateMilky: (patch: MilkyChannelSettingsPatch) =>
+      ipcRenderer.invoke(IPC.channels.updateMilky, patch) as Promise<ChannelView[]>,
     updateGitHub: (patch: GitHubChannelSettingsPatch) =>
       ipcRenderer.invoke(IPC.channels.updateGitHub, patch) as Promise<ChannelView[]>,
     testConnection: (

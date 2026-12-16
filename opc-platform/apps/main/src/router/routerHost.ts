@@ -255,6 +255,11 @@ export function createRouterHost(deps: RouterHostDeps): RouterHost {
    * every newly opened line unless the model already supplied the same refs. */
   let activeInputAttachments: readonly ChatAttachmentRef[] = [];
   let routerGithubTools: readonly ToolRegistration[] = [];
+  const isMilkyGroupOnlyTurn = (): boolean =>
+    activeReplyTargets.length > 0 &&
+    activeReplyTargets.every((target) => isMilkyGroupTarget(target));
+  const isMilkyGroupThread = (threadId: string): boolean =>
+    isMilkyGroupThreadKey(threads.getThread(threadId)?.threadKey);
 
   const routerContextWindow = (): number => {
     const selected = model();
@@ -660,6 +665,9 @@ export function createRouterHost(deps: RouterHostDeps): RouterHost {
     );
     if (!resolved.ok) return resolved;
     const { attachments: _ignored, ...restContract } = input.contract;
+    if (input.replyTarget ? isMilkyGroupTarget(input.replyTarget) : isMilkyGroupOnlyTurn()) {
+      return { ok: false, reason: "QQ 群聊只做日常对话，不创建任务，请直接回答用户。" };
+    }
     const result = dispatchLine({
       ...input,
       contract: {
@@ -755,6 +763,14 @@ export function createRouterHost(deps: RouterHostDeps): RouterHost {
         recall,
         lines,
         steerLine: async (threadId, note, options) => {
+          if (isMilkyGroupThread(threadId)) {
+            return {
+              ok: false,
+              reason: "QQ 群聊只做日常对话，不创建任务，请直接回答用户。",
+              live: 0,
+              queued: 0,
+            };
+          }
           session.noteThreadTouched(threadId);
           const mergedOptions =
             activeInputAttachments.length > 0
@@ -777,6 +793,12 @@ export function createRouterHost(deps: RouterHostDeps): RouterHost {
         },
         continueLine: deps.continueLine
           ? async (input) => {
+              if (isMilkyGroupThread(input.threadId)) {
+                return {
+                  ok: false as const,
+                  reason: "QQ 群聊只做日常对话，不创建任务，请直接回答用户。",
+                };
+              }
               session.noteThreadTouched(input.threadId);
               deps.onActivity?.("delegating");
               const result = await deps.continueLine!(
@@ -1135,6 +1157,7 @@ export function createRouterHost(deps: RouterHostDeps): RouterHost {
      */
     passthrough: (intent) => {
       const payload = intent.event.payload;
+      if (isMilkyGroupPayload(payload)) return false;
       const fresh = bodyOf(payload);
       const objective =
         fresh?.trim() || intent.thread.goal || intent.thread.title;
@@ -1410,6 +1433,22 @@ function replyTargetFromPayload(
       ? { messageId: target.messageId }
       : {}),
   };
+}
+
+function isMilkyGroupTarget(target: TriggerReplyTarget | null | undefined): boolean {
+  return Boolean(
+    target && target.adapterId === "milky" && target.address.startsWith("milky:group:"),
+  );
+}
+
+function isMilkyGroupThreadKey(threadKey: string | null | undefined): boolean {
+  return Boolean(threadKey && threadKey.startsWith("im:milky:group:"));
+}
+
+function isMilkyGroupPayload(payload: Record<string, unknown>): boolean {
+  const target = replyTargetFromPayload(payload);
+  if (isMilkyGroupTarget(target)) return true;
+  return payload.channelId === "milky" && payload.chatKind === "group";
 }
 
 /**

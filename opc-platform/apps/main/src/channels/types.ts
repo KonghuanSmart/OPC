@@ -24,6 +24,7 @@ export interface ChannelInboundMessage {
   /** Optional external thread identity (e.g. `github:owner/repo#12`) for fast-path routing. */
   threadKey?: string;
   messageId: string;
+  replyToMessageId?: string;
   chatId: string;
   chatKind: 'p2p' | 'group';
   chatTitle?: string;
@@ -49,6 +50,8 @@ export interface ChannelSendPayload {
   blocks?: ChatContentBlock[];
   replyToMessageId?: string;
   attachments?: ChannelOutboundAttachment[];
+  mentions?: string[];
+  forceImage?: boolean;
 }
 
 export interface ChannelSendResult {
@@ -68,7 +71,7 @@ export interface ChannelPluginContext {
 }
 
 export interface ChannelPlugin {
-  readonly id: 'feishu' | 'dingtalk' | 'slack' | 'wecom' | 'telegram' | 'qq' | 'github';
+  readonly id: 'feishu' | 'dingtalk' | 'slack' | 'wecom' | 'telegram' | 'qq' | 'milky' | 'github';
   readonly name: string;
   readonly transport: ChannelTransportKind;
   /** When true, pairing requests appear on desktop without sending external prompts. */

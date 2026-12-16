@@ -66,6 +66,7 @@ import { registerAppSchemes } from './protocols/registerSchemes';
 import { DocPreviewService } from './preview/docPreviewService';
 import type { SpreadsheetWorkerResponse } from './preview/spreadsheetWorker';
 import { OcrService } from './ocr/service';
+import { disposeMarkdownImageRenderer } from './mdImage/service';
 import { decryptSecret, encryptSecret } from './models/keyCipher';
 import { initAppPaths, appPaths } from './paths';
 import { WorkService } from './work/workService';
@@ -83,6 +84,8 @@ import { FolderWatcher } from './router/folderWatcher';
 import { ChannelManager } from './channels/channelManager';
 import { createLazyChannelPlugins } from './channels/lazyPlugins';
 import { ChannelStore } from './channels/store';
+import { PiDeckBridge, PIDECK_BRIDGE_OWNER_ADDRESS } from './pideck/pideckBridge';
+import { DealWatchService } from './dealwatch/dealWatchService';
 import { WatchdogHost } from './watchdog/host';
 import { createWatchdogJudge } from './watchdog/judge';
 import { WatchdogModelStore } from './watchdog/model';
@@ -795,6 +798,8 @@ async function bootstrap(): Promise<void> {
   }
   let wakeRouter: () => void = () => undefined;
   let channelManager: ChannelManager | null = null;
+  let pideckBridge: PiDeckBridge | null = null;
+  let dealWatch: DealWatchService | null = null;
   const channelStore = new ChannelStore(db);
   work = new WorkService({
     db,
@@ -924,6 +929,9 @@ async function bootstrap(): Promise<void> {
     attachmentsDir: channelAttachmentsDir,
     allowedFileRoots: [appPaths.workspaceDir, channelAttachmentsDir],
     onAcceptedEvent: () => wakeRouter(),
+    interceptDirectMessage: (message) =>
+      pideckBridge ? pideckBridge.handleDirectMessage(message) : false,
+    interceptGroupMessage: (message) => dealWatch?.handleGroupMessage(message) ?? false,
     onGitHubAvailabilityChanged: () => {
       void work?.invalidateAllHarnesses();
     },
@@ -949,6 +957,32 @@ async function bootstrap(): Promise<void> {
   for (const plugin of createLazyChannelPlugins(channelStore)) {
     channelManager.registerPlugin(plugin);
   }
+  dealWatch = new DealWatchService({
+    models: modelConfig,
+    rulesPath: path.join(appPaths.userData, 'watch-rules.json'),
+    send: ({ address, text, mentions, forceImage }) => {
+      if (!channelManager) return Promise.resolve({ ok: false, error: '渠道服务未就绪' });
+      return channelManager.sendProactiveMessage({ address, text, mentions, forceImage });
+    },
+  });
+  pideckBridge = new PiDeckBridge({
+    statePath: path.join(appPaths.userData, 'pideck-bridge.json'),
+    appDataDir: app.getPath('appData'),
+    readUserDoc: () => {
+      try {
+        return memoryStore.readDoc('USER.md').content;
+      } catch {
+        return '';
+      }
+    },
+    sendDm: async (text) => {
+      if (!channelManager) return { ok: false, error: '渠道服务未就绪' };
+      return channelManager.sendProactiveMessage({
+        address: PIDECK_BRIDGE_OWNER_ADDRESS,
+        text,
+      });
+    },
+  });
 
   const realtimeWebhookServer = new RealtimeWebhookServer();
   const realtimeBrowserBridge = browserBroker
@@ -1902,6 +1936,10 @@ async function bootstrap(): Promise<void> {
     }
 
     asyncQuitCleanups.push(() => channelManager?.stopAll() ?? Promise.resolve());
+    asyncQuitCleanups.push(() => {
+      pideckBridge?.stop();
+      return Promise.resolve();
+    });
 
     const watcher = new FolderWatcher({
       dir: inboxDir,
@@ -2085,6 +2123,7 @@ async function bootstrap(): Promise<void> {
         .catch(() => undefined);
       syncWatchdogDemand();
       void channelManager?.startEnabled();
+      pideckBridge?.start();
       void remoteGateway.initialize().catch((error) => {
         console.warn('[remote] 远程网关初始化失败', error);
       });
@@ -3207,6 +3246,7 @@ if (!hasLock) {
     shortcutService = null;
     buddyWindowService?.dispose();
     buddyWindowService = null;
+    disposeMarkdownImageRenderer();
     chat?.dispose();
     chat = null;
 

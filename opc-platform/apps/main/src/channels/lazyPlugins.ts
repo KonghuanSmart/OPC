@@ -11,6 +11,7 @@ import type {
 import { formatDingTalkAddress, parseDingTalkAddress } from './dingtalk/dingtalkFormat';
 import { formatFeishuAddress, parseFeishuAddress } from './feishu/feishuFormat';
 import { parseGitHubAddress } from './github/githubFormat';
+import { formatMilkyAddress, parseMilkyAddress } from './milky/milkyFormat';
 import { formatQQAddress, parseQQAddress } from './qq/qqFormat';
 import { formatSlackAddress, parseSlackAddress } from './slack/slackFormat';
 import type { ChannelStore } from './store';
@@ -330,6 +331,27 @@ export function createLazyChannelPlugins(store: ChannelStore): ChannelPlugin[] {
       load: async () => {
         const { QQPlugin } = await import('./qq/qqPlugin');
         return new QQPlugin(store);
+      },
+    }),
+    new LazyChannelPlugin({
+      id: 'milky',
+      name: 'Milky / Yogurt',
+      transport: 'socket',
+      isConfigured: () => Boolean(store.getMilkyConfig().baseUrl),
+      isEnabled: () => store.getMilkyConfig().enabled,
+      shouldMirrorToDesktop: () => store.getMilkyConfig().mirrorToDesktop,
+      getAccessConfig: () => store.getMilkyConfig().access,
+      getSettingsView: () => store.getMilkySettingsView(),
+      matchesAddress: (address) => parseMilkyAddress(address) !== null,
+      formatTargetAddress: (chatKind, ids) => {
+        const targetId =
+          chatKind === 'group' ? ids.chatId || ids.senderId : ids.senderId || ids.chatId;
+        return formatMilkyAddress(chatKind, targetId);
+      },
+      extractDisplayChatId: (address) => parseMilkyAddress(address)?.targetId ?? address,
+      load: async () => {
+        const { MilkyPlugin } = await import('./milky/milkyPlugin');
+        return new MilkyPlugin(store);
       },
     }),
     new LazyChannelPlugin({

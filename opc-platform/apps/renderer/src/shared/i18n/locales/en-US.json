@@ -541,6 +541,7 @@
       "channelWecom": "WeCom",
       "channelTelegram": "Telegram",
       "channelQQ": "QQ Bot",
+      "channelMilky": "Milky / Yogurt",
       "channelGitHub": "GitHub",
       "remote": "Android Remote",
       "triage": "Event routing",
@@ -1927,6 +1928,24 @@
         "addGroupPlaceholder": "Enter QQ group OpenID (group_openid)",
         "mirrorHint": "Keep inbound QQ requests and Buddy's external replies visible in your desktop Assistant stream.",
         "targetsEmpty": "No active QQ chats recorded yet. DM or @mention your bot in QQ to populate this list."
+      },
+      "milky": {
+        "title": "Milky / Yogurt (QQ protocol endpoint)",
+        "subtitle": "Connects to a local Yogurt instance over the Milky /event WebSocket and /api endpoints for QQ DMs and group messages.",
+        "enableToggle": "Enable Milky channel",
+        "botIdentity": "Signed-in account",
+        "baseUrl": "Endpoint Base URL",
+        "baseUrlHint": "Defaults to http://127.0.0.1:3000. Include any path prefix configured on Yogurt.",
+        "baseUrlPlaceholder": "http://127.0.0.1:3000",
+        "accessToken": "Access Token (Optional)",
+        "accessTokenSavedHint": "Access Token is encrypted in your OS keychain and never echoed back. Leave blank to keep unchanged.",
+        "accessTokenEmptyHint": "Optional: only needed when milky.http.accessToken is set on Yogurt.",
+        "accessTokenSavedPlaceholder": "•••••••• (saved securely; leave empty to keep)",
+        "accessTokenPlaceholder": "Paste your Milky access token",
+        "addDmPlaceholder": "Enter a QQ number (DM friend)",
+        "addGroupPlaceholder": "Enter a QQ group number",
+        "mirrorHint": "Keep inbound Milky requests and Buddy's external replies visible in your desktop Assistant stream.",
+        "targetsEmpty": "No active Milky chats recorded yet. Message your bot in a QQ DM or group to populate this list."
       },
       "github": {
         "title": "GitHub (Conditional Polling + Built-in Tools)",
