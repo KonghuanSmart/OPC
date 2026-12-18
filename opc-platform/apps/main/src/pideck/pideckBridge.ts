@@ -26,7 +26,6 @@ const POLL_INTERVAL_MS = 30_000;
 const SSE_RETRY_MIN_MS = 1_000;
 const SSE_RETRY_MAX_MS = 30_000;
 
-const NEW_TASK_RE = /新任务|新功能|新开|新建|新会话|换一个|另一个|开个新|另起|重新开/;
 const SHORT_CODE_RE = /^#(\d{1,6})(?=\s|$)/;
 
 interface BridgeSessionEntry {
@@ -676,9 +675,8 @@ export class PiDeckBridge {
       const state = this.latestState;
       const mentionedProjectId = state ? this.matchProject(body, state) : null;
       const currentProjectId = lastAlive && last ? this.projectIdOfSession(last) : undefined;
-      const newTask = NEW_TASK_RE.test(body);
       const otherProject = Boolean(mentionedProjectId && mentionedProjectId !== currentProjectId);
-      if (!lastAlive || newTask || otherProject) {
+      if (!lastAlive || otherProject) {
         creating = true;
         createProjectId = mentionedProjectId ?? currentProjectId ?? null;
       } else {
@@ -766,10 +764,8 @@ export class PiDeckBridge {
 
   private async commandNew(arg: string, state: PideckState | null): Promise<void> {
     const mentioned = arg && state ? this.matchProject(arg, state) : null;
-    const currentProject = this.state.lastBotSessionId
-      ? this.projectIdOfSession(this.state.lastBotSessionId)
-      : undefined;
-    const projectId = mentioned ?? currentProject ?? (state ? this.defaultProjectId(state) : null);
+    const projectId =
+      mentioned ?? (state ? this.sandboxProjectId(state) ?? this.defaultProjectId(state) : null);
     if (!projectId) {
       if (!state) {
         await this.reportUnreachable();
@@ -810,7 +806,7 @@ export class PiDeckBridge {
       .map((sessionId) => state.sessions.find((session) => session.id === sessionId))
       .filter((session): session is PideckSession => Boolean(session));
     if (list.length === 0) {
-      await this.sendPlain('PiDeck 里还没有会话。');
+      await this.sendPlain('PiDeck 里还没有会话，发 /new 新建会话（命令必须带斜杠 /）。');
       return;
     }
     const runtimeStatus = new Map<string, string>();
@@ -829,7 +825,11 @@ export class PiDeckBridge {
       const current = session.id === this.state.lastBotSessionId ? '（当前）' : '';
       lines.push(`${index + 1}. ${label}${current} · ${status}`);
     });
-    lines.push('', '回复 /use 序号 或 /use #短号 切换。');
+    lines.push(
+      '',
+      '回复 /use 序号 或 /use #短号 切换；发 /new [项目 标题] 新建会话，不带项目或项目匹配不到时落到 sandbox 项目。',
+      '以上命令必须带斜杠 / 开头。',
+    );
     await this.sendPlain(lines.join('\n'));
     this.persist();
   }
@@ -856,7 +856,9 @@ export class PiDeckBridge {
   private async commandCurrent(): Promise<void> {
     const sessionId = this.state.lastBotSessionId;
     if (!sessionId) {
-      await this.sendPlain('当前没有绑定会话；下一条消息会新建一个 PiDeck 会话。');
+      await this.sendPlain(
+        '当前没有绑定会话；下一条消息会新建一个 PiDeck 会话，也可发 /new 新建（命令必须带斜杠 /）。',
+      );
       return;
     }
     const label = this.labelFor(sessionId);
@@ -968,6 +970,25 @@ export class PiDeckBridge {
     const live = this.latestState?.sessions.find((session) => session.id === sessionId)?.projectId;
     if (typeof live === 'string' && live) return live;
     return this.state.sessions[sessionId]?.projectId;
+  }
+
+  private sandboxProjectId(state: PideckState | null): string | null {
+    const projects = state?.projects ?? [];
+    const byName = projects.find(
+      (project) => (project.name ?? '').trim().toLowerCase() === 'sandbox',
+    );
+    if (byName) return byName.id;
+    const byId = projects.find(
+      (project) => typeof project.id === 'string' && project.id.toLowerCase() === 'sandbox',
+    );
+    if (byId) return byId.id;
+    const byPath = projects.find((project) => {
+      const cleaned = (project.path ?? '').replace(/[\\/]+$/, '');
+      if (!cleaned) return false;
+      const base = cleaned.split(/[\\/]/).filter(Boolean).pop() ?? '';
+      return base.toLowerCase() === 'sandbox';
+    });
+    return byPath?.id ?? null;
   }
 
   private defaultProjectId(state: PideckState | null): string | null {
