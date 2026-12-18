@@ -5,6 +5,9 @@ import {
   USER_PROFILE_SECTIONS,
   type MarkdownMemoryStore,
   type MemorySignalOrigin,
+  type PlaybookAuditMergeOp,
+  type PlaybookAuditResult,
+  type PlaybookEntryRef,
 } from './markdownMemoryStore';
 import {
   DAILY_ACTIVE_DAYS,
@@ -12,6 +15,7 @@ import {
   formatLocalDateFromMs,
   formatRuntimePlatform,
   HOUSEKEEPING_INTERVAL_MS,
+  MANUAL_PLAYBOOK_AUDIT_MIN_ENTRIES,
   MAX_PLAYBOOK_ENTRIES,
   parseDailyDateMs,
   PLAYBOOK_ARCHIVE_RETENTION,
@@ -389,9 +393,10 @@ export class MemoryReflector {
       this.deps.store.updateReflectionCursor(latestMessageId, applyNow);
     }
 
-    // Run lightweight single-flight housekeeping (0-LLM TTL sweep + on-demand compaction).
+    // Run lightweight single-flight housekeeping (0-LLM TTL sweep + on-demand 4D playbook audit & compaction).
     const hk = await this.runHousekeepingStep({
       force: trigger === 'manual',
+      isManual: trigger === 'manual',
       now: this.getNow(),
     });
     for (const file of hk.changedFiles) changedSet.add(file);
@@ -547,14 +552,16 @@ export class MemoryReflector {
    * Single-flight housekeeping:
    * - Step A (0 LLM): expires >30d `近期关注`, archives >30d `daily/`, >90d dormant `topics/`,
    *   and cold `PLAYBOOK` entries (`R < 0.25` when count > 30).
-   * - Step B (on-demand LLM + deterministic fallback): compacts `PLAYBOOK` when >= 45 entries
-   *   and enforces hard cap of 60; compacts oversized `topics/` (> 4000 chars with >= 1500 growth).
+   * - Step B (on-demand LLM + deterministic fallback): runs ID-addressed 4D quality audit on
+   *   `PLAYBOOK` (>= 40 entries automatically, or >= 10 on manual trigger) and enforces hard cap
+   *   of 60; compacts oversized `topics/` (> 4000 chars with >= 1500 growth).
    */
   private async runHousekeepingStep(options: {
     force: boolean;
+    isManual?: boolean;
     now: number;
   }): Promise<{ changedFiles: string[]; notes: string[] }> {
-    const { force, now } = options;
+    const { force, isManual = false, now } = options;
     const state = this.deps.store.readState();
     const playbookCountBefore = this.deps.store.countPlaybookEntries();
     const sweepDue =
@@ -567,6 +574,16 @@ export class MemoryReflector {
     const notes: string[] = [];
 
     if (sweepDue) {
+      // 0. Strip any leaked prompt boilerplate prefixes (e.g. `合并后的精炼避坑：`) from existing PLAYBOOK entries
+      const cleanedPrefixes = this.deps.store.stripPlaybookMetaPrefixes(
+        'housekeeping:playbook-clean-prefix',
+        now,
+      );
+      if (cleanedPrefixes > 0) {
+        changedFiles.add('PLAYBOOK.md');
+        notes.push(`清理 ${cleanedPrefixes} 条避坑冗余前缀`);
+      }
+
       // 1. Archive expired USER.md#近期关注 (> 30 days untouched)
       const expiredFocus = this.deps.store
         .listUserEntriesWithMeta(now)
@@ -652,9 +669,12 @@ export class MemoryReflector {
       this.deps.store.updateHousekeepingState({ lastHousekeepingAt: now });
     }
 
-    // Step B: On-demand LLM compaction for PLAYBOOK (>= 45) & oversized topics (> 4000 chars)
+    // Step B: On-demand LLM 4D quality audit for PLAYBOOK (>= 40 auto / >= 10 manual)
+    // and compaction for oversized topics (> 4000 chars)
     const afterSweepState = this.deps.store.readState();
     const currentPlaybookCount = this.deps.store.countPlaybookEntries();
+    const playbookAuditMin = isManual ? MANUAL_PLAYBOOK_AUDIT_MIN_ENTRIES : SOFT_PLAYBOOK_ENTRIES;
+    const shouldAuditPlaybook = currentPlaybookCount >= playbookAuditMin;
     const oversizedTopics = this.findOversizedTopics(afterSweepState.topicCompactionChars);
     const compactAllowedByTime =
       force ||
@@ -662,15 +682,22 @@ export class MemoryReflector {
       afterSweepState.lastCompactedAt === null ||
       now - afterSweepState.lastCompactedAt >= HOUSEKEEPING_INTERVAL_MS;
 
-    if (compactAllowedByTime && (currentPlaybookCount >= SOFT_PLAYBOOK_ENTRIES || oversizedTopics.length > 0)) {
+    if (compactAllowedByTime && (shouldAuditPlaybook || oversizedTopics.length > 0)) {
       let ranCompact = false;
 
-      if (currentPlaybookCount >= SOFT_PLAYBOOK_ENTRIES) {
+      if (shouldAuditPlaybook) {
         ranCompact = true;
-        const merged = await this.compactPlaybookWithLlm(now);
-        if (merged > 0) {
+        const audit = await this.compactPlaybookWithLlm(now, playbookAuditMin);
+        if (audit.changed) {
           changedFiles.add('PLAYBOOK.md');
-          notes.push(`合并精简 ${merged} 处避坑条目`);
+          if (audit.archivedCount > 0) changedFiles.add('archive/PLAYBOOK.md');
+          const details: string[] = [];
+          if (audit.mergedGroups > 0) details.push(`合并 ${audit.mergedGroups} 组`);
+          if (audit.archivedCount > 0) details.push(`归档 ${audit.archivedCount} 条过时/一次性`);
+          if (audit.removedCount > 0) details.push(`清理 ${audit.removedCount} 条冗余`);
+          notes.push(
+            `避坑 ${audit.beforeCount} → ${audit.afterCount} 条${details.length > 0 ? `：${details.join('、')}` : ''}`,
+          );
         }
       }
 
@@ -728,13 +755,27 @@ export class MemoryReflector {
     return candidates;
   }
 
-  private async compactPlaybookWithLlm(now: number): Promise<number> {
+  private async compactPlaybookWithLlm(
+    now: number,
+    minEntries = SOFT_PLAYBOOK_ENTRIES,
+  ): Promise<PlaybookAuditResult> {
     const entries = this.deps.store.listPlaybookEntriesWithMeta(now);
-    if (entries.length < SOFT_PLAYBOOK_ENTRIES) return 0;
+    const emptyResult: PlaybookAuditResult = {
+      beforeCount: entries.length,
+      afterCount: entries.length,
+      mergedGroups: 0,
+      mergedSourceCount: 0,
+      archivedCount: 0,
+      removedCount: 0,
+      changed: false,
+    };
+    if (entries.length < minEntries) return emptyResult;
 
-    const lines = entries.map((item) => {
+    const rules = this.deps.store.listRules();
+    const platform = formatRuntimePlatform(this.platform);
+    const lines = entries.map((item, idx) => {
       const ageDays = Math.max(0, Math.floor((now - item.meta.lastTouchedAt) / DAY_MS));
-      return `- [${item.section}] ${item.entry} <!-- ${ageDays}天前，命中${item.meta.hits}次 -->`;
+      return `#${idx + 1} [${item.section}] ${item.entry} (${ageDays}天前更新，命中${item.meta.hits}次)`;
     });
 
     let rawOutput: string;
@@ -742,22 +783,74 @@ export class MemoryReflector {
       rawOutput = await this.deps.complete({
         systemPrompt: PLAYBOOK_COMPACT_SYSTEM_PROMPT,
         userPrompt: [
-          `今天日期：${formatLocalDateFromMs(now)}`,
-          `当前 PLAYBOOK.md 共 ${entries.length} 条（软阈值 ${SOFT_PLAYBOOK_ENTRIES}，硬上限 ${MAX_PLAYBOOK_ENTRIES}）：`,
+          `今天日期：${formatLocalDateFromMs(now)} · 当前实时系统平台：${platform}`,
           '',
+          '### 现有 RULES.md 长期铁律（已被铁律覆盖的重复避坑可放入 removeIds）',
+          rules.length > 0 ? rules.map((r) => `- ${r}`).join('\n') : '（暂无）',
+          '',
+          `### 当前 PLAYBOOK.md（共 ${entries.length} 条；活跃硬上限 ${MAX_PLAYBOOK_ENTRIES} 条，健康活跃区间通常 20~40 条，严禁凑数，宁缺毋滥）`,
           ...lines,
         ].join('\n'),
       });
     } catch {
-      return 0;
+      return emptyResult;
     }
 
-    const patch = parseReflectionPatch(rawOutput);
-    let ops = 0;
-    if (patch.playbookRemove && patch.playbookRemove.length > 0) {
-      ops += this.deps.store.removePlaybookEntries(patch.playbookRemove, 'housekeeping:playbook-compact');
+    const auditPatch = parsePlaybookAuditPatch(rawOutput);
+    const hasIdOps =
+      auditPatch.merges.length > 0 ||
+      auditPatch.archiveIds.length > 0 ||
+      auditPatch.removeIds.length > 0;
+
+    if (hasIdOps) {
+      const byId = (id: number): PlaybookEntryRef | null => {
+        if (!Number.isInteger(id) || id < 1 || id > entries.length) return null;
+        const item = entries[id - 1]!;
+        return { section: item.section, entry: item.entry };
+      };
+
+      const merges: PlaybookAuditMergeOp[] = [];
+      for (const op of auditPatch.merges) {
+        const seen = new Set<number>();
+        const sources: PlaybookEntryRef[] = [];
+        for (const id of op.ids) {
+          if (seen.has(id)) continue;
+          const ref = byId(id);
+          if (ref) {
+            seen.add(id);
+            sources.push(ref);
+          }
+        }
+        if (sources.length > 0) {
+          merges.push({ section: op.section, sources, next: op.next });
+        }
+      }
+
+      const archive = auditPatch.archiveIds
+        .map(byId)
+        .filter((ref): ref is PlaybookEntryRef => ref !== null);
+      const remove = auditPatch.removeIds
+        .map(byId)
+        .filter((ref): ref is PlaybookEntryRef => ref !== null);
+
+      return this.deps.store.applyPlaybookAuditPlan(
+        { merges, archive, remove },
+        'housekeeping:playbook-audit',
+        now,
+      );
     }
-    for (const rep of patch.playbookReplace ?? []) {
+
+    // Legacy fallback: only used if a model ignores the ID schema and emits text-based ops.
+    const legacy = parseReflectionPatch(rawOutput);
+    let removedCount = 0;
+    let mergedGroups = 0;
+    if (legacy.playbookRemove && legacy.playbookRemove.length > 0) {
+      removedCount = this.deps.store.removePlaybookEntries(
+        legacy.playbookRemove,
+        'housekeeping:playbook-compact',
+      );
+    }
+    for (const rep of legacy.playbookReplace ?? []) {
       const res = this.deps.store.replacePlaybookEntries(
         rep.section,
         rep.old,
@@ -765,9 +858,18 @@ export class MemoryReflector {
         'housekeeping:playbook-compact',
         now,
       );
-      if (res.ok && res.changed) ops += 1;
+      if (res.ok && res.changed) mergedGroups += 1;
     }
-    return ops;
+    const afterCount = this.deps.store.countPlaybookEntries();
+    return {
+      beforeCount: entries.length,
+      afterCount,
+      mergedGroups,
+      mergedSourceCount: mergedGroups,
+      archivedCount: 0,
+      removedCount,
+      changed: removedCount > 0 || mergedGroups > 0,
+    };
   }
 
   private async compactTopicWithLlm(relPath: string, now: number): Promise<number | null> {
@@ -814,7 +916,7 @@ const REFLECTION_SYSTEM_PROMPT = [
   '  "rulesAdd": ["仅限用户明确要求且跨任务必守的硬规则（总数<=20）"],',
   '  "playbookRemove": ["已被证伪、环境修复或完全过时的旧避坑条目原文或子串"],',
   '  "playbookReplace": [',
-  '    { "section": "场景分类", "old": ["旧条目1", "旧条目2"], "next": "合并或修正后的精炼避坑：避免：... → 正确做法：..." }',
+  '    { "section": "场景分类", "old": ["旧条目1", "旧条目2"], "next": "避免：具体错误或踩坑原因 → 正确做法：具体可执行解法" }',
   '  ],',
   '  "playbookUpserts": [',
   '    { "section": "优先复用已有场景分类(如 Windows PowerShell / 前端UI)", "entry": "避免：具体错误或踩坑原因 → 正确做法：具体可执行解法" }',
@@ -829,7 +931,7 @@ const REFLECTION_SYSTEM_PROMPT = [
   '核心原则与禁止项（违反会导致记忆污染或过期）：',
   '- **相对时间绝对化**：写入 USER.md / topics/ / PLAYBOOK.md 时，严禁留“昨天/今天/本周/下周/最近刚”等模糊相对词，请结合“今天日期”改写为具体月份或日期（如“2026-12 推进记忆系统优化”）。',
   '- **状态变化即覆盖**：若对话表明用户已结束某项近期关注、更换了仓库/工具/系统或改变偏好，必须在 `userSections` 中移除/替换旧条，严禁新旧状态并存。',
-  '- **不要重复造避坑**：优先复用已有 `## 场景` 名；若新经验与下方展示的已有避坑高度相似或能修正旧避坑，优先使用 `playbookReplace` 合并改写而非 `playbookUpserts` 叠加。',
+  '- **不要重复造避坑**：优先复用已有 `## 场景` 名；若新经验与下方展示的已有避坑高度相似或能修正旧避坑，优先使用 `playbookReplace` 合并改写而非 `playbookUpserts` 叠加。条目正文直接写「避免：... → 正确做法：...」，严禁添加「合并后的精炼避坑：」「修正后的避坑：」等说明性前缀。',
   '- 不要把「助手刚执行了某次任务」「某条指令跑通了」当成铁律或避坑；一次性的寒暄、临时状态也不要进 USER.md/RULES.md。',
   '- 严禁把助手/Router 自己猜测的运行时/沙箱/权限/授权弹窗/附件路径结论（如“bash 被硬禁用”“用户端看不到授权弹窗”“附件只传 D 盘路径”）写入 RULES.md 或 USER.md。RULES.md 只记录用户亲口明确要求的跨任务行为/输出规范（称呼、语气、排版标准等），绝不记录内部 steer_line 改道话术或单次环境排查猜想。',
   '- 若现有 RULES.md 或 USER.md 中出现已被后续工具进展推翻的过时环境/权限限制条目，应主动通过 `rulesRemove` / `userSections` 清理。',
@@ -839,18 +941,34 @@ const REFLECTION_SYSTEM_PROMPT = [
 ].join('\n');
 
 const PLAYBOOK_COMPACT_SYSTEM_PROMPT = [
-  '你是避坑手册（PLAYBOOK.md）的去重合并整理器。',
-  '目标：把高度重复或同场景碎片化的条目合并精简，删掉空泛套话或明显重复的低质量条，同时**严格保留具体报错、环境条件、命令路径与可执行替代做法**。',
-  '仅输出严格 JSON（不需要改动返回 `{}`）：',
+  '你是避坑手册（PLAYBOOK.md）的四维质量审计与精简整理器。',
+  '核心原则：**60 条是硬红线而不是目标配额，严禁为了凑数保留低价值条目，宁缺毋滥**。活跃手册应只保留高复用、跨任务仍可能再踩的实战避坑。',
+  '',
+  '请逐条审查输入的编号列表（`#1`, `#2`, ...），严格区分以下 4 种裁决并只输出严格 JSON（全部高质量且无需改动时返回 `{}`）：',
   '```json',
   '{',
-  '  "playbookRemove": ["空泛套话或完全重复的旧条目原文"],',
-  '  "playbookReplace": [',
-  '    { "section": "统一后的场景名", "old": ["相似旧条1", "相似旧条2"], "next": "合并后的精炼避坑：避免：... → 正确做法：..." }',
-  '  ]',
+  '  "merges": [',
+  '    { "section": "统一后的场景名", "ids": [4, 19], "next": "避免：具体错误或踩坑原因 → 正确做法：明确可执行解法" }',
+  '  ],',
+  '  "archiveIds": [7, 23],',
+  '  "removeIds": [12, 31]',
   '}',
   '```',
-  '要求：只合并语义明显重复的条目，绝不丢失具体报错与命令细节，不要编造新经验。',
+  '',
+  '裁决标准：',
+  '1. **合并 (`merges`)**：同根因、同工具或散落在不同分类（例如 `执行经验` 与具体技术场景）的重复/碎片条目，合并为 1 条结构清晰、保留关键报错与正确做法的精炼条目（`ids` 填 2 个及以上编号）。',
+  '2. **无损归档 (`archiveIds`)**：移入 `archive/PLAYBOOK.md`（搜索勾「含归档」仍可找回，放心清理）：',
+  '   - 一次性特定任务排查（绑死某个临时文件名、某次特定 PR/Commit、偶发网络波动或单次接口限流）；',
+  '   - 已随项目架构/版本演进明显过时的旧环境坑或旧方案坑；',
+  '   - 长期未再命中（0 命中）且跨任务复现概率极低的过窄经验。',
+  '3. **直接删除 (`removeIds`)**：',
+  '   - 空泛套话（如「修改前先仔细检查需求」「注意保持代码整洁」等无具体触发条件与替代做法的废话）；',
+  '   - 与其他条目完全重复、无需再合并的纯冗余项；',
+  '   - 已被 `RULES.md` 长期铁律完整覆盖的规范；',
+  '   - 明显错误或已被后续进展证伪的旧猜想。',
+  '4. **保留（不出现在上述任何字段中）**：具体、可跨任务反复复用、有明确错误信号与可执行替代方案的高价值避坑。',
+  '',
+  '严格要求：所有 `ids` / `archiveIds` / `removeIds` 必须使用输入列表中的正整数编号；`merges[].next` 直接写「避免：... → 正确做法：...」，严禁加「合并后的精炼避坑：」「整理后的避坑：」等说明性前缀；严禁编造输入中不存在的新经验；只输出 JSON，不要输出任何额外解释。',
 ].join('\n');
 
 const TOPIC_COMPACT_SYSTEM_PROMPT = [
@@ -958,6 +1076,76 @@ export function parseReflectionPatch(raw: string): ReflectionPatch {
   }
 
   return patch;
+}
+
+interface PlaybookAuditPatch {
+  merges: Array<{ section: string; ids: number[]; next: string }>;
+  archiveIds: number[];
+  removeIds: number[];
+}
+
+function parsePositiveIntId(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw > 0) return raw;
+  if (typeof raw === 'string') {
+    const match = /^#?(\d+)$/.exec(raw.trim());
+    if (match) {
+      const value = Number(match[1]);
+      if (Number.isInteger(value) && value > 0) return value;
+    }
+  }
+  return null;
+}
+
+function parseIdList(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<number>();
+  const ids: number[] = [];
+  for (const item of raw) {
+    const id = parsePositiveIntId(item);
+    if (id !== null && !seen.has(id)) {
+      seen.add(id);
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
+export function parsePlaybookAuditPatch(raw: string): PlaybookAuditPatch {
+  const empty: PlaybookAuditPatch = { merges: [], archiveIds: [], removeIds: [] };
+  const trimmed = raw.trim();
+  if (!trimmed) return empty;
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
+  const candidate = fenced ? fenced[1]!.trim() : extractFirstJsonObject(trimmed);
+  if (!candidate) return empty;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(candidate);
+  } catch {
+    return empty;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return empty;
+
+  const obj = parsed as Record<string, unknown>;
+  const merges: Array<{ section: string; ids: number[]; next: string }> = [];
+  if (Array.isArray(obj.merges)) {
+    for (const entry of obj.merges) {
+      if (!entry || typeof entry !== 'object') continue;
+      const rec = entry as Record<string, unknown>;
+      const ids = parseIdList(rec.ids);
+      const next = typeof rec.next === 'string' ? rec.next.trim() : '';
+      const section = typeof rec.section === 'string' ? rec.section.trim() : '';
+      if (ids.length > 0 && next) {
+        merges.push({ section, ids, next });
+      }
+    }
+  }
+
+  return {
+    merges,
+    archiveIds: parseIdList(obj.archiveIds),
+    removeIds: parseIdList(obj.removeIds),
+  };
 }
 
 function extractFirstJsonObject(text: string): string | null {

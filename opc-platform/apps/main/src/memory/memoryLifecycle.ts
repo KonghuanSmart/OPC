@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 
 export const MAX_PLAYBOOK_ENTRIES = 60;
-export const SOFT_PLAYBOOK_ENTRIES = 45;
+export const SOFT_PLAYBOOK_ENTRIES = 40;
+export const MANUAL_PLAYBOOK_AUDIT_MIN_ENTRIES = 10;
 export const PLAYBOOK_COLD_FLOOR_COUNT = 30;
 export const PLAYBOOK_ARCHIVE_RETENTION = 0.25;
 
@@ -14,7 +15,7 @@ export const TOPIC_DORMANT_DAYS = 90;
 
 export const HALF_LIFE_DAILY_DAYS = 14;
 export const HALF_LIFE_USER_FOCUS_DAYS = 14;
-export const HALF_LIFE_PLAYBOOK_DAYS = 45;
+export const HALF_LIFE_PLAYBOOK_DAYS = 30;
 export const HALF_LIFE_TOPIC_DAYS = 60;
 
 export const HOUSEKEEPING_INTERVAL_MS = 24 * 60 * 60 * 1000;

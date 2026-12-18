@@ -1069,6 +1069,7 @@ dialog.opc-native-dialog::backdrop {
 @media (prefers-reduced-motion: reduce) {
   .buddy-approval,
   .buddy-attachment-tray,
+  .buddy-quote-tray,
   .buddy-composer-drop-hint,
   .buddy-assistant-status-dots i { animation: none !important; }
   .buddy-mark-body { transition: none; }
@@ -1080,6 +1081,16 @@ dialog.opc-native-dialog::backdrop {
   background: var(--bubble-user);
   border: 1px solid var(--bubble-user-border);
   box-shadow: none;
+}
+.buddy-user-quote {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 2.5px solid color-mix(in srgb, var(--accent) 72%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
 }
 .buddy-sent-attachments {
   display: flex;
@@ -1321,6 +1332,84 @@ dialog.opc-native-dialog::backdrop {
   color: var(--danger);
   font-size: 11px;
   line-height: 1.4;
+}
+.buddy-quote-tray {
+  animation: buddy-attachment-tray-in 180ms ease-out;
+}
+/* Applied on a zero-padding inner element so line 4 never peeks into card padding. */
+.buddy-quote-clamp {
+  display: -webkit-box;
+  overflow: hidden;
+  padding: 0;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  text-overflow: ellipsis;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.buddy-quote-text {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.48;
+}
+.buddy-quote-card {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 9px 8px 11px;
+  border: 1px solid var(--border);
+  border-left: 3px solid color-mix(in srgb, var(--accent) 78%, transparent);
+  border-radius: 13px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+@media (hover: hover) {
+  .buddy-quote-card:hover {
+    border-color: var(--border-strong);
+    border-left-color: var(--accent);
+    box-shadow: var(--shadow-composer);
+  }
+}
+.buddy-quote-icon {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  flex: 0 0 18px;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+}
+.buddy-quote-remove {
+  display: inline-flex;
+  min-width: 24px;
+  min-height: 24px;
+  flex: 0 0 24px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  color: var(--text-quaternary);
+  opacity: 0.72;
+  transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+.buddy-quote-card:hover .buddy-quote-remove,
+.buddy-quote-remove:focus-visible {
+  opacity: 1;
+}
+@media (hover: hover) {
+  .buddy-quote-remove:hover {
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+    color: var(--danger);
+  }
+}
+.buddy-quote-remove:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 @keyframes buddy-attachment-tray-in {
   from { opacity: 0; transform: translateY(4px); }
@@ -1731,6 +1820,20 @@ dialog.opc-native-dialog::backdrop {
 }
 [data-bg='custom'][data-theme='dark'] .buddy-composer-bar {
   border-color: rgb(255 255 255 / 14%);
+}
+[data-bg='custom'] .buddy-quote-card {
+  border-color: color-mix(in srgb, var(--border-strong) 45%, transparent);
+  border-left-color: color-mix(in srgb, var(--accent) 82%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--surface) var(--wallpaper-composer-pct, 74%),
+    transparent
+  );
+  backdrop-filter: blur(10px) saturate(1.2);
+}
+[data-bg='custom'][data-theme='dark'] .buddy-quote-card {
+  border-color: rgb(255 255 255 / 14%);
+  border-left-color: color-mix(in srgb, var(--accent) 82%, transparent);
 }
 [data-bg='custom'] .buddy-composer-bar:focus-within {
   border-color: color-mix(in srgb, var(--border-strong) 72%, transparent);

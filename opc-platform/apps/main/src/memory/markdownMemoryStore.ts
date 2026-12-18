@@ -124,6 +124,40 @@ const HIT_FLUSH_DEBOUNCE_MS = 5_000;
  * All durable user memory lives in human-editable `.md` files with automatic
  * `.snapshots/` rollback history and lightweight `.state.json` cursor/signals.
  */
+export interface PlaybookEntryRef {
+  section: string;
+  entry: string;
+}
+
+export interface PlaybookAuditMergeOp {
+  section: string;
+  sources: readonly PlaybookEntryRef[];
+  next: string;
+}
+
+export interface PlaybookAuditResult {
+  beforeCount: number;
+  afterCount: number;
+  mergedGroups: number;
+  mergedSourceCount: number;
+  archivedCount: number;
+  removedCount: number;
+  changed: boolean;
+}
+
+const PLAYBOOK_META_PREFIX =
+  /^(?:\*{1,2})?(?:(?:(?:合并(?:或修正)?后?|修正后?|更新后?|精简后?|整理后?)的?(?:精炼|综合)?(?:避坑(?:条目|指南|经验)?|经验|条目)|精炼避坑(?:条目|指南|经验)?)\s*(?:\*{1,2})?[：:]\s*(?:\*{1,2})?)+/;
+
+/** Strips accidental prompt boilerplate prefixes (e.g. `合并后的精炼避坑：`) from a playbook entry. */
+export function sanitizePlaybookEntry(raw: string): string {
+  const line = singleLine(raw);
+  if (!line) return '';
+  const stripped = line.replace(PLAYBOOK_META_PREFIX, '').trim();
+  return stripped || line;
+}
+
+const CROSS_SECTION_SIMILARITY_THRESHOLD = 0.72;
+
 export class MarkdownMemoryStore {
   private readonly snapshotsDir: string;
   private readonly topicsDir: string;
@@ -825,7 +859,7 @@ export class MarkdownMemoryStore {
     now = Date.now(),
   ): { ok: true; section: string; changed: boolean } | { ok: false; reason: string } {
     const rawSection = sanitizeHeading(sectionTitle) || '通用经验';
-    const entry = singleLine(entryText);
+    const entry = sanitizePlaybookEntry(entryText);
     if (!entry) return { ok: false, reason: '避坑条目不能为空' };
 
     const current = this.readDoc('PLAYBOOK.md').content;
@@ -864,6 +898,39 @@ export class MarkdownMemoryStore {
       return { ok: true, section, changed: false };
     }
 
+    // Cross-section deduplication guard: prevents the same pitfall from piling up
+    // under different headings (e.g. generic `执行经验` vs `Windows PowerShell`).
+    for (const [otherSection, otherRawLines] of parsed.sections.entries()) {
+      if (otherSection === section) continue;
+      const otherLines = cleanSectionLines(otherRawLines);
+      const crossIdx = otherLines.findIndex(
+        (line) =>
+          normalizeComparable(line) === normNew ||
+          textOverlapSimilarity(line, entry) >= CROSS_SECTION_SIMILARITY_THRESHOLD,
+      );
+      if (crossIdx < 0) continue;
+      const oldLine = otherLines[crossIdx]!;
+      const oldKey = entryMetaKey('PLAYBOOK.md', otherSection, oldLine);
+      const state = this.readState();
+      const oldMeta = state.entryMeta[oldKey];
+      if (normalizeComparable(oldLine) !== normNew && entry.length > oldLine.length) {
+        otherLines[crossIdx] = entry;
+        parsed.sections.set(otherSection, otherLines.map((line) => `- ${line}`));
+        const nextMeta: Record<string, MemoryEntryMeta> = { ...state.entryMeta };
+        delete nextMeta[oldKey];
+        nextMeta[entryMetaKey('PLAYBOOK.md', otherSection, entry)] = {
+          createdAt: oldMeta?.createdAt ?? now,
+          lastTouchedAt: now,
+          hits: oldMeta?.hits ?? 0,
+        };
+        this.writeState({ ...state, entryMeta: nextMeta });
+        this.writeDoc('PLAYBOOK.md', renderH2Document(parsed.preamble, parsed.sections), { reason, now });
+        return { ok: true, section: otherSection, changed: true };
+      }
+      this.touchSingleEntryMeta('PLAYBOOK.md', otherSection, oldLine, now);
+      return { ok: true, section: otherSection, changed: false };
+    }
+
     existingLines.push(entry);
     parsed.sections.set(section, existingLines.map((line) => `- ${line}`));
     const rebuilt = renderH2Document(parsed.preamble, parsed.sections);
@@ -881,7 +948,7 @@ export class MarkdownMemoryStore {
     const rawTargets = (Array.isArray(oldTargets) ? oldTargets : [oldTargets])
       .map((t) => String(t).trim())
       .filter((t) => normalizeComparable(t).length >= 2);
-    const nextEntry = singleLine(nextEntryText);
+    const nextEntry = sanitizePlaybookEntry(nextEntryText);
     const rawSection = sanitizeHeading(sectionTitle) || '通用经验';
     if (!nextEntry || rawTargets.length === 0) return { ok: false, section: rawSection, changed: false };
 
@@ -1015,6 +1082,239 @@ export class MarkdownMemoryStore {
     this.writeDoc('PLAYBOOK.md', renderH2Document(parsed.preamble, parsed.sections), { reason, now });
     this.appendToPlaybookArchive(archived, now);
     return archived.length;
+  }
+
+  /**
+   * Atomically applies an ID-resolved playbook audit plan (merges, lossless archives,
+   * and deletions) in a single write + snapshot pass. Priority for conflicting targets:
+   * `merges` > `archive` > `remove`.
+   */
+  applyPlaybookAuditPlan(
+    plan: {
+      merges?: readonly PlaybookAuditMergeOp[];
+      archive?: readonly PlaybookEntryRef[];
+      remove?: readonly PlaybookEntryRef[];
+    },
+    reason = 'housekeeping:playbook-audit',
+    now = Date.now(),
+  ): PlaybookAuditResult {
+    const current = this.readDoc('PLAYBOOK.md').content;
+    const parsed = parseH2Document(current, '# 避坑与经验手册（PLAYBOOK.md）');
+    const state = this.readState();
+    const nextMeta: Record<string, MemoryEntryMeta> = { ...state.entryMeta };
+
+    const flat: Array<{ sec: string; line: string; pairKey: string }> = [];
+    for (const [sec, lines] of parsed.sections.entries()) {
+      for (const line of cleanSectionLines(lines)) {
+        flat.push({
+          sec,
+          line,
+          pairKey: `${normalizeComparable(sec)}::${normalizeComparable(line)}`,
+        });
+      }
+    }
+    const beforeCount = flat.length;
+    if (beforeCount === 0) {
+      return {
+        beforeCount: 0,
+        afterCount: 0,
+        mergedGroups: 0,
+        mergedSourceCount: 0,
+        archivedCount: 0,
+        removedCount: 0,
+        changed: false,
+      };
+    }
+
+    const consumed = new Set<number>();
+    const findUnconsumed = (ref: PlaybookEntryRef): number => {
+      const pairKey = `${normalizeComparable(ref.section)}::${normalizeComparable(ref.entry)}`;
+      const exact = flat.findIndex((item, idx) => !consumed.has(idx) && item.pairKey === pairKey);
+      if (exact >= 0) return exact;
+      const normEntry = normalizeComparable(ref.entry);
+      return flat.findIndex((item, idx) => !consumed.has(idx) && normalizeComparable(item.line) === normEntry);
+    };
+
+    const additions: Array<{ section: string; entry: string; createdAt: number; hits: number }> = [];
+    let mergedGroups = 0;
+    let mergedSourceCount = 0;
+
+    for (const merge of plan.merges ?? []) {
+      const nextEntry = sanitizePlaybookEntry(merge.next);
+      if (!nextEntry || merge.sources.length === 0) continue;
+      const matched: number[] = [];
+      for (const src of merge.sources) {
+        const idx = findUnconsumed(src);
+        if (idx >= 0 && !matched.includes(idx)) matched.push(idx);
+      }
+      if (matched.length === 0) continue;
+
+      const firstItem = flat[matched[0]!]!;
+      const requestedSection = sanitizeHeading(merge.section) || firstItem.sec || '通用经验';
+      if (
+        matched.length === 1 &&
+        normalizeComparable(firstItem.line) === normalizeComparable(nextEntry) &&
+        normalizeEntryText(firstItem.sec) === normalizeEntryText(requestedSection)
+      ) {
+        continue;
+      }
+
+      let inheritedCreatedAt = now;
+      let inheritedHits = 0;
+      for (const idx of matched) {
+        consumed.add(idx);
+        const item = flat[idx]!;
+        const oldKey = entryMetaKey('PLAYBOOK.md', item.sec, item.line);
+        const oldMeta = nextMeta[oldKey];
+        if (oldMeta) {
+          inheritedCreatedAt = Math.min(inheritedCreatedAt, oldMeta.createdAt);
+          inheritedHits = Math.max(inheritedHits, oldMeta.hits);
+          delete nextMeta[oldKey];
+        }
+      }
+
+      additions.push({
+        section: requestedSection,
+        entry: nextEntry,
+        createdAt: inheritedCreatedAt,
+        hits: inheritedHits,
+      });
+      mergedGroups += 1;
+      mergedSourceCount += matched.length;
+    }
+
+    const toArchive: PlaybookEntryRef[] = [];
+    for (const ref of plan.archive ?? []) {
+      const idx = findUnconsumed(ref);
+      if (idx < 0) continue;
+      consumed.add(idx);
+      const item = flat[idx]!;
+      toArchive.push({ section: item.sec, entry: item.line });
+      delete nextMeta[entryMetaKey('PLAYBOOK.md', item.sec, item.line)];
+    }
+
+    let removedCount = 0;
+    for (const ref of plan.remove ?? []) {
+      const idx = findUnconsumed(ref);
+      if (idx < 0) continue;
+      consumed.add(idx);
+      const item = flat[idx]!;
+      delete nextMeta[entryMetaKey('PLAYBOOK.md', item.sec, item.line)];
+      removedCount += 1;
+    }
+
+    if (mergedGroups === 0 && toArchive.length === 0 && removedCount === 0) {
+      return {
+        beforeCount,
+        afterCount: beforeCount,
+        mergedGroups: 0,
+        mergedSourceCount: 0,
+        archivedCount: 0,
+        removedCount: 0,
+        changed: false,
+      };
+    }
+
+    const rebuiltSections = new Map<string, string[]>();
+    for (let i = 0; i < flat.length; i += 1) {
+      if (consumed.has(i)) continue;
+      const item = flat[i]!;
+      const arr = rebuiltSections.get(item.sec) ?? [];
+      arr.push(item.line);
+      rebuiltSections.set(item.sec, arr);
+    }
+
+    for (const addition of additions) {
+      const targetSection = matchExistingHeading(rebuiltSections, addition.section);
+      const lines = rebuiltSections.get(targetSection) ?? [];
+      const normNext = normalizeComparable(addition.entry);
+      if (!lines.some((line) => normalizeComparable(line) === normNext)) {
+        lines.push(addition.entry);
+      }
+      rebuiltSections.set(targetSection, lines);
+      nextMeta[entryMetaKey('PLAYBOOK.md', targetSection, addition.entry)] = {
+        createdAt: addition.createdAt,
+        lastTouchedAt: now,
+        hits: addition.hits,
+      };
+    }
+
+    let afterCount = 0;
+    const renderedSections = new Map<string, string[]>();
+    for (const [sec, lines] of rebuiltSections.entries()) {
+      if (lines.length === 0) continue;
+      afterCount += lines.length;
+      renderedSections.set(sec, lines.map((line) => `- ${line}`));
+    }
+
+    this.writeState({ ...state, entryMeta: nextMeta });
+    this.writeDoc('PLAYBOOK.md', renderH2Document(parsed.preamble, renderedSections), { reason, now });
+    if (toArchive.length > 0) {
+      this.appendToPlaybookArchive(toArchive, now);
+    }
+
+    return {
+      beforeCount,
+      afterCount,
+      mergedGroups,
+      mergedSourceCount,
+      archivedCount: toArchive.length,
+      removedCount,
+      changed: true,
+    };
+  }
+
+  /**
+   * Deterministically strips leaked prompt boilerplate prefixes (such as
+   * `合并后的精炼避坑：`) from existing `PLAYBOOK.md` entries while preserving
+   * each entry's `createdAt` / `lastTouchedAt` / `hits` metadata.
+   */
+  stripPlaybookMetaPrefixes(reason = 'housekeeping:playbook-clean-prefix', now = Date.now()): number {
+    const current = this.readDoc('PLAYBOOK.md').content;
+    const parsed = parseH2Document(current, '# 避坑与经验手册（PLAYBOOK.md）');
+    const state = this.readState();
+    const nextMeta: Record<string, MemoryEntryMeta> = { ...state.entryMeta };
+
+    let cleanedCount = 0;
+    const renderedSections = new Map<string, string[]>();
+
+    for (const [sec, rawLines] of parsed.sections.entries()) {
+      const lines = cleanSectionLines(rawLines);
+      const kept: string[] = [];
+      const seenNorm = new Set<string>();
+      for (const line of lines) {
+        const cleaned = sanitizePlaybookEntry(line);
+        const norm = normalizeComparable(cleaned);
+        if (!norm) continue;
+        const oldKey = entryMetaKey('PLAYBOOK.md', sec, line);
+        const newKey = entryMetaKey('PLAYBOOK.md', sec, cleaned);
+        if (cleaned !== line) {
+          cleanedCount += 1;
+          const oldMeta = nextMeta[oldKey];
+          if (oldMeta) {
+            delete nextMeta[oldKey];
+            const existingMeta = nextMeta[newKey];
+            nextMeta[newKey] = existingMeta
+              ? {
+                  createdAt: Math.min(existingMeta.createdAt, oldMeta.createdAt),
+                  lastTouchedAt: Math.max(existingMeta.lastTouchedAt, oldMeta.lastTouchedAt),
+                  hits: Math.max(existingMeta.hits, oldMeta.hits),
+                }
+              : oldMeta;
+          }
+        }
+        if (!seenNorm.has(norm)) {
+          seenNorm.add(norm);
+          kept.push(`- ${cleaned}`);
+        }
+      }
+      if (kept.length > 0) renderedSections.set(sec, kept);
+    }
+
+    if (cleanedCount === 0) return 0;
+    this.writeState({ ...state, entryMeta: nextMeta });
+    this.writeDoc('PLAYBOOK.md', renderH2Document(parsed.preamble, renderedSections), { reason, now });
+    return cleanedCount;
   }
 
   listPlaybookEntriesWithMeta(now = Date.now()): Array<{
@@ -2124,6 +2424,17 @@ function matchExistingHeading(
   return candidate;
 }
 
+function cleanPlaybookMatchTarget(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^[-*]\s+/, '')
+    .replace(/^#\d+\s+/, '')
+    .replace(/^\[[^\]]+\]\s*/, '')
+    .replace(/\s*<!--[\s\S]*?-->\s*$/, '')
+    .replace(/\s*[（(]\d+天前[^)）]*命中\d+次[)）]\s*$/, '')
+    .trim();
+}
+
 /**
  * Resolves at most ONE playbook entry per target string (exact match first, then
  * boundary-aware raw substring match, then normalized substring), preventing a
@@ -2134,7 +2445,9 @@ function resolveUniquePlaybookMatches(
   rawTargets: readonly string[],
 ): Set<number> {
   const matched = new Set<number>();
-  for (const rawTarget of rawTargets) {
+  for (const rawInput of rawTargets) {
+    const cleaned = cleanPlaybookMatchTarget(rawInput);
+    const rawTarget = cleaned.length >= 2 ? cleaned : rawInput.trim();
     const normTarget = normalizeComparable(rawTarget);
     if (normTarget.length < 2) continue;
 

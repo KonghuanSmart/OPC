@@ -39,6 +39,10 @@ export interface ExtractedSelection {
   analysis: SelectionAnalysis;
   anchorRect: RectLike;
   tailRect: RectLike;
+  /** True when the selection sits inside a quotable chat message surface. */
+  quotable: boolean;
+  /** Optional sender/source display label from `[data-quote-source]`. */
+  quoteSource?: string;
 }
 
 export interface FragmentNodeLike {
@@ -92,13 +96,24 @@ const NON_TRANSLATABLE_CLOSEST_SELECTOR = [
   'select',
   '[contenteditable="true"]',
   '[contenteditable=""]',
-  'button',
+  'button:not([data-allow-selection-actions="true"])',
 ].join(', ');
+
+const SHOW_TEXT_FILTER = 4;
 
 function asElement(node: Node | null): Element | null {
   if (!node) return null;
+  if (node.nodeType === 1 && 'closest' in node) return node as Element;
   if (typeof Element !== 'undefined' && node instanceof Element) return node;
   return node.parentElement ?? null;
+}
+
+function isIgnoredSelectionNode(node: Node): boolean {
+  const el = asElement(node);
+  if (!el) return false;
+  if (el.closest('.sr-only')) return true;
+  if (!el.closest('[data-translatable="true"]')) return false;
+  return Boolean(el.closest(NON_TRANSLATABLE_CLOSEST_SELECTOR));
 }
 
 /**
@@ -112,9 +127,23 @@ export function isTranslatableTarget(node: Node | null): boolean {
   return Boolean(el.closest('[data-translatable="true"]'));
 }
 
+function findQuotableContainer(node: Node | null): Element | null {
+  const el = asElement(node);
+  if (!el) return null;
+  if (el.closest(NON_TRANSLATABLE_CLOSEST_SELECTOR)) return null;
+  return el.closest('[data-quotable="true"]');
+}
+
+export function isQuotableTarget(node: Node | null): boolean {
+  return Boolean(findQuotableContainer(node));
+}
+
 function isIgnoredFragmentElement(el: FragmentNodeLike): boolean {
   const tag = (el.tagName ?? '').toUpperCase();
-  if (tag === 'BUTTON' || tag === 'STYLE' || tag === 'SCRIPT' || tag === 'NOSCRIPT') {
+  if (tag === 'STYLE' || tag === 'SCRIPT' || tag === 'NOSCRIPT') {
+    return true;
+  }
+  if (tag === 'BUTTON' && el.getAttribute?.('data-allow-selection-actions') !== 'true') {
     return true;
   }
   const searchIgnore = el.getAttribute?.('data-search-ignore');
@@ -283,6 +312,97 @@ function isNonEmptyRect(rect: DOMRect | undefined): rect is DOMRect {
   return Boolean(rect && (rect.width > 0 || rect.height > 0));
 }
 
+/**
+ * Resolves the actual first and last non-whitespace text nodes strictly inside
+ * `range`. Double-clicking or triple-clicking in Chromium frequently places
+ * `endContainer` at offset 0 of a trailing sibling (outside `[data-translatable]`
+ * or inside a `<button>` / `[data-search-ignore="true"]`), or places an endpoint
+ * on a parent `Element` wrapping `[data-translatable]`.
+ */
+export function resolveEffectiveSelectionEndpoints(
+  range: Range,
+): { start: Node; end: Node } | null {
+  const { startContainer, startOffset, endContainer, endOffset } = range;
+
+  if (
+    startContainer.nodeType === 3 &&
+    startOffset < (startContainer.nodeValue?.length ?? 0) &&
+    endContainer.nodeType === 3 &&
+    endOffset > 0 &&
+    isTranslatableTarget(startContainer) &&
+    isTranslatableTarget(endContainer)
+  ) {
+    return { start: startContainer, end: endContainer };
+  }
+
+  const root = range.commonAncestorContainer;
+  if (!root) return { start: startContainer, end: endContainer };
+
+  let first: Node | null = null;
+  let last: Node | null = null;
+
+  const inspectTextNode = (node: Node): 'before' | 'inside' | 'after' => {
+    const raw = node.nodeValue ?? '';
+    const len = raw.length;
+    if (node === startContainer && node === endContainer) {
+      if (raw.slice(startOffset, endOffset).trim().length > 0 && !isIgnoredSelectionNode(node)) {
+        first ??= node;
+        last = node;
+      }
+      return 'after';
+    }
+    if (node === startContainer) {
+      if (startOffset < len && raw.slice(startOffset).trim().length > 0 && !isIgnoredSelectionNode(node)) {
+        first ??= node;
+        last = node;
+      }
+      return 'inside';
+    }
+    if (node === endContainer) {
+      if (endOffset > 0 && raw.slice(0, endOffset).trim().length > 0 && !isIgnoredSelectionNode(node)) {
+        first ??= node;
+        last = node;
+      }
+      return 'after';
+    }
+    if (len === 0) return 'inside';
+    if (range.comparePoint(node, len) < 0) return 'before';
+    if (range.comparePoint(node, 0) > 0) return 'after';
+    if (raw.trim().length > 0 && !isIgnoredSelectionNode(node)) {
+      first ??= node;
+      last = node;
+    }
+    return 'inside';
+  };
+
+  try {
+    if (root.nodeType === 3) {
+      inspectTextNode(root);
+    } else {
+      const doc = root.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+      if (!doc || typeof doc.createTreeWalker !== 'function') {
+        return { start: startContainer, end: endContainer };
+      }
+      const walker = doc.createTreeWalker(root, SHOW_TEXT_FILTER);
+      if (startContainer !== root) {
+        walker.currentNode = startContainer;
+      }
+      if (startContainer.nodeType === 3 && inspectTextNode(startContainer) === 'after') {
+        return first && last ? { start: first, end: last } : null;
+      }
+      let current = walker.nextNode();
+      while (current) {
+        if (inspectTextNode(current) === 'after') break;
+        current = walker.nextNode();
+      }
+    }
+  } catch {
+    return { start: startContainer, end: endContainer };
+  }
+
+  return first && last ? { start: first, end: last } : null;
+}
+
 export function extractCleanSelection(
   selection: Selection | null,
   fallbackPoint?: PointLike,
@@ -291,7 +411,9 @@ export function extractCleanSelection(
   const range = selection.getRangeAt(0);
   if (range.collapsed) return null;
 
-  if (!isTranslatableTarget(range.startContainer) || !isTranslatableTarget(range.endContainer)) {
+  const endpoints = resolveEffectiveSelectionEndpoints(range);
+  if (!endpoints) return null;
+  if (!isTranslatableTarget(endpoints.start) || !isTranslatableTarget(endpoints.end)) {
     return null;
   }
 
@@ -300,8 +422,35 @@ export function extractCleanSelection(
     || normalizeSelectedText(selection.toString());
   if (!cleanText) return null;
 
-  const bounding = range.getBoundingClientRect();
-  const clientRects = Array.from(range.getClientRects()).filter(isNonEmptyRect);
+  let rectRange = range;
+  if (endpoints.start !== range.startContainer || endpoints.end !== range.endContainer) {
+    const doc =
+      range.commonAncestorContainer?.ownerDocument ??
+      (typeof document !== 'undefined' ? document : null);
+    if (doc && typeof doc.createRange === 'function') {
+      try {
+        const trimmed = doc.createRange();
+        const startOffset = endpoints.start === range.startContainer ? range.startOffset : 0;
+        const endOffset =
+          endpoints.end === range.endContainer
+            ? range.endOffset
+            : endpoints.end.nodeType === 3
+              ? (endpoints.end.nodeValue?.length ?? 0)
+              : endpoints.end.childNodes.length;
+        trimmed.setStart(endpoints.start, startOffset);
+        trimmed.setEnd(endpoints.end, endOffset);
+        if (!trimmed.collapsed) rectRange = trimmed;
+      } catch {
+        rectRange = range;
+      }
+    }
+  }
+
+  const bounding = rectRange.getBoundingClientRect();
+  const rawClientRects = Array.from(rectRange.getClientRects());
+  const visibleRects = rawClientRects.filter((rect) => rect.width > 0 && rect.height > 0);
+  const clientRects =
+    visibleRects.length > 0 ? visibleRects : rawClientRects.filter(isNonEmptyRect);
   const lastRect = clientRects.at(-1);
   const fallbackRect: RectLike = fallbackPoint
     ? {
@@ -316,12 +465,21 @@ export function extractCleanSelection(
 
   const anchorRect = isNonEmptyRect(bounding) ? toRectLike(bounding) : fallbackRect;
   const tailRect = lastRect ? toRectLike(lastRect) : anchorRect;
+  const startQuotable = findQuotableContainer(endpoints.start);
+  const endQuotable = findQuotableContainer(endpoints.end);
+  const quotable = Boolean(startQuotable && endQuotable);
+  const quoteSource =
+    quotable && startQuotable === endQuotable
+      ? startQuotable?.getAttribute('data-quote-source')?.trim() || undefined
+      : undefined;
 
   return {
     text: cleanText,
     analysis: analyzeSelectionText(cleanText),
     anchorRect,
     tailRect,
+    quotable,
+    ...(quoteSource ? { quoteSource } : {}),
   };
 }
 

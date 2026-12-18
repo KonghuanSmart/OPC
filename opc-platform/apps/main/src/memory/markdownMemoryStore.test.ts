@@ -302,4 +302,152 @@ describe('MarkdownMemoryStore', () => {
     expect(before).toBe(after);
     expect(before?.indexOf('topics/alpha-topic.md')).toBeLessThan(before?.indexOf('topics/zeta-topic.md') ?? -1);
   });
+
+  it('deduplicates near-identical PLAYBOOK entries across different sections and cleans formatted match targets', () => {
+    const now = Date.UTC(2026, 11, 16);
+    store.upsertPlaybookEntry(
+      'Windows PowerShell',
+      '避免：PowerShell 用 && 连接命令报错 → 正确做法：改用 ; 分隔或换行执行',
+      'seed',
+      now,
+    );
+    // Worker defaults to `执行经验`; cross-section guard must update the existing section instead of duplicating.
+    const cross = store.upsertPlaybookEntry(
+      '执行经验',
+      '避免：Windows PowerShell 用 && 连接命令报错 → 正确做法：改用 ; 分隔或换行分步执行命令',
+      'worker:remember',
+      now + 1000,
+    );
+    expect(cross.ok).toBe(true);
+    if (cross.ok) expect(cross.section).toBe('Windows PowerShell');
+    expect(store.countPlaybookEntries()).toBe(1);
+    expect(store.readDoc('PLAYBOOK.md').content).toContain('分步执行命令');
+
+    // Defensive match cleaning strips `- [section] ... <!-- ... -->` formatting copied from prompts.
+    const removed = store.removePlaybookEntries([
+      '- [Windows PowerShell] 避免：Windows PowerShell 用 && 连接命令报错 → 正确做法：改用 ; 分隔或换行分步执行命令 <!-- 12天前，命中0次 -->',
+    ]);
+    expect(removed).toBe(1);
+    expect(store.countPlaybookEntries()).toBe(0);
+  });
+
+  it('atomically applies ID-resolved audit plans with merges, lossless archives, deletions, and priority resolution', () => {
+    const now = Date.UTC(2026, 11, 16);
+    const e1 = '避免：Electron 打包前未运行 pnpm typecheck 报错 → 正确做法：先执行 pnpm typecheck';
+    const e2 = '避免：忘记跑 eslint 导致构建失败 → 正确做法：提交前执行定向 eslint';
+    const e3 = '避免：临时调试脚本 tmp_debug_1201.ps1 找不到路径 → 正确做法：传绝对路径';
+    const e4 = '避免：修改代码前应仔细阅读需求文档 → 正确做法：先看清要求再动手';
+    const e5 = '避免：SQLite 并发写入锁表 SQLITE_BUSY → 正确做法：启用 WAL 模式并设 busy_timeout';
+
+    store.upsertPlaybookEntry('构建', e1, 'seed', now - 20 * 86_400_000);
+    store.upsertPlaybookEntry('执行经验', e2, 'seed', now - 10 * 86_400_000);
+    store.upsertPlaybookEntry('临时排查', e3, 'seed', now - 15 * 86_400_000);
+    store.upsertPlaybookEntry('通用经验', e4, 'seed', now - 5 * 86_400_000);
+    store.upsertPlaybookEntry('数据库', e5, 'seed', now - 2 * 86_400_000);
+
+    // Bump hits on e2 to verify merged entry inherits max hits and earliest createdAt.
+    const e2Key = store.listPlaybookEntriesWithMeta(now).find((x) => x.entry === e2)!.key;
+    store.recordRecallHits([e2Key], now);
+    store.flushPendingState();
+
+    const audit = store.applyPlaybookAuditPlan(
+      {
+        merges: [
+          {
+            section: '构建与校验',
+            sources: [
+              { section: '构建', entry: e1 },
+              { section: '执行经验', entry: e2 },
+            ],
+            next: '避免：跳过静态检查直接构建发布 → 正确做法：构建前先执行 pnpm typecheck 与定向 eslint',
+          },
+        ],
+        // Deliberately include e1 in archive too to verify merges > archive priority.
+        archive: [
+          { section: '构建', entry: e1 },
+          { section: '临时排查', entry: e3 },
+        ],
+        remove: [{ section: '通用经验', entry: e4 }],
+      },
+      'housekeeping:playbook-audit',
+      now,
+    );
+
+    expect(audit).toMatchObject({
+      beforeCount: 5,
+      afterCount: 2,
+      mergedGroups: 1,
+      mergedSourceCount: 2,
+      archivedCount: 1,
+      removedCount: 1,
+      changed: true,
+    });
+    expect(store.countPlaybookEntries()).toBe(2);
+    const activeContent = store.readDoc('PLAYBOOK.md').content;
+    expect(activeContent).toContain('pnpm typecheck 与定向 eslint');
+    expect(activeContent).toContain('SQLITE_BUSY');
+    expect(activeContent).not.toContain('tmp_debug_1201.ps1');
+    expect(activeContent).not.toContain('仔细阅读需求文档');
+
+    // Archived entry is preserved losslessly in archive/PLAYBOOK.md; removed fluff is NOT archived.
+    const archiveContent = store.readDoc('archive/PLAYBOOK.md').content;
+    expect(archiveContent).toContain('tmp_debug_1201.ps1');
+    expect(archiveContent).not.toContain('仔细阅读需求文档');
+
+    const mergedMeta = store
+      .listPlaybookEntriesWithMeta(now)
+      .find((item) => item.entry.includes('pnpm typecheck 与定向 eslint'))?.meta;
+    expect(mergedMeta?.createdAt).toBe(now - 20 * 86_400_000);
+    expect(mergedMeta?.hits).toBeGreaterThanOrEqual(1);
+  });
+
+  it('strips leaked prompt meta-prefixes on write and cleans legacy polluted PLAYBOOK entries while preserving metadata', () => {
+    const now = Date.UTC(2026, 11, 16);
+    const oldTime = now - 15 * 86_400_000;
+
+    // New writes strip meta-prefixes automatically without touching normal content.
+    store.upsertPlaybookEntry(
+      '构建',
+      '合并后的精炼避坑：避免：直接打包跳过编译 → 正确做法：先执行 pnpm build',
+      'seed',
+      now,
+    );
+    store.upsertPlaybookEntry(
+      'Git',
+      '合并 PR 前避免：直接 force push 主分支 → 正确做法：走正常 rebase 与审查',
+      'seed',
+      now,
+    );
+    const afterUpsert = store.readDoc('PLAYBOOK.md').content;
+    expect(afterUpsert).not.toContain('合并后的精炼避坑：');
+    expect(afterUpsert).toContain('- 避免：直接打包跳过编译 → 正确做法：先执行 pnpm build');
+    expect(afterUpsert).toContain('- 合并 PR 前避免：直接 force push 主分支 → 正确做法：走正常 rebase 与审查');
+
+    // Simulate legacy PLAYBOOK.md file that already contains polluted lines on disk.
+    const legacyLine = '合并或修正后的精炼避坑：避免：旧环境代理超时 → 正确做法：配置本地镜像';
+    const boldLegacyLine = '**合并后的精炼避坑**：避免：PowerShell 编码乱码 → 正确做法：设置 UTF-8';
+    store.writeDoc(
+      'PLAYBOOK.md',
+      `# 避坑与经验手册（PLAYBOOK.md）\n\n## 网络与终端\n- ${legacyLine}\n- ${boldLegacyLine}\n`,
+      { reason: 'legacy-seed', now: oldTime },
+    );
+    const oldKey = store.listPlaybookEntriesWithMeta(now).find((e) => e.entry === legacyLine)!.key;
+    store.recordRecallHits([oldKey], oldTime);
+    store.flushPendingState();
+
+    const cleaned = store.stripPlaybookMetaPrefixes('housekeeping:playbook-clean-prefix', now);
+    expect(cleaned).toBe(2);
+    const content = store.readDoc('PLAYBOOK.md').content;
+    expect(content).not.toContain('合并或修正后的精炼避坑');
+    expect(content).not.toContain('合并后的精炼避坑');
+    expect(content).toContain('- 避免：旧环境代理超时 → 正确做法：配置本地镜像');
+    expect(content).toContain('- 避免：PowerShell 编码乱码 → 正确做法：设置 UTF-8');
+
+    // Metadata (hits & timestamps) must survive prefix stripping untouched.
+    const preserved = store
+      .listPlaybookEntriesWithMeta(now)
+      .find((e) => e.entry === '避免：旧环境代理超时 → 正确做法：配置本地镜像')?.meta;
+    expect(preserved?.hits).toBe(1);
+    expect(preserved?.lastTouchedAt).toBe(oldTime);
+  });
 });

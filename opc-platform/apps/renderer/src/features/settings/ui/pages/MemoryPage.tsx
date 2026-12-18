@@ -655,7 +655,12 @@ export function MemoryPage() {
             </span>
             {status?.health ? (
               <>
-                <span>
+                <span
+                  title={t('settings.memory.playbookQuotaHint', {
+                    soft: status.health.softMaxPlaybook,
+                    max: status.health.maxPlaybook,
+                  })}
+                >
                   {t('settings.memory.playbookQuota')}：
                   <strong
                     className={cn(
@@ -667,7 +672,7 @@ export function MemoryPage() {
                   >
                     {status.health.playbookCount}
                   </strong>{' '}
-                  / {status.health.maxPlaybook}
+                  / {status.health.maxPlaybook} {t('settings.memory.playbookQuotaCapSuffix')}
                 </span>
                 <span>
                   {t('settings.memory.profileChars')}：

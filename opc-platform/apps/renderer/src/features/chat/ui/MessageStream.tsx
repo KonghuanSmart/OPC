@@ -14,6 +14,7 @@ import type { ChatMessagePage } from '@opc/shared/ipc';
 import { formatFileSize, getFileIcon } from '@/shared/file-icon/file-icons';
 import { openDocPreview } from '@/shared/model/docPreviewStore';
 import { RichText } from '@/entities/message/ui/RichText';
+import { extractLeadingQuote } from '../model/composerQuotes';
 import {
   filterResolvedActionBlocks,
   isActionCardBlock,
@@ -989,7 +990,11 @@ const MessageRow = memo(function MessageRow({
           ) : null}
           <div className="buddy-user-bubble min-w-0 max-w-[min(82%,560px)] rounded-[20px] rounded-br-[6px] px-4 py-2.5 text-[14.5px] leading-[1.62] break-words">
             {message.text?.trim() ? (
-              <UserMessageText text={message.text} forceExpand={forceExpandUserText} />
+              <UserMessageText
+                text={message.text}
+                quoteSource={displayName}
+                forceExpand={forceExpandUserText}
+              />
             ) : null}
             <AttachmentList
               conversationId={conversationId}
@@ -1036,6 +1041,8 @@ const MessageRow = memo(function MessageRow({
         <div
           data-message-body="true"
           data-translatable={isStreaming ? undefined : 'true'}
+          data-quotable={isStreaming ? undefined : 'true'}
+          data-quote-source={displayName}
           className={
             containsActionCard
               ? 'w-full min-w-0 max-w-full overflow-hidden text-[15px] leading-[1.72] break-words text-ink'
@@ -1055,7 +1062,7 @@ const MessageRow = memo(function MessageRow({
           ) : null}
         </div>
         {!containsActionCard && message.text?.trim() && !isStreaming ? (
-          <AssistantMessageFooter text={message.text} />
+          <AssistantMessageFooter text={message.text} sourceLabel={displayName} />
         ) : null}
       </div>
     </div>
@@ -1068,14 +1075,17 @@ function hasLikelyLongUserText(text: string): boolean {
 
 const UserMessageText = memo(function UserMessageText({
   text,
+  quoteSource,
   forceExpand = false,
 }: {
   text: string;
+  quoteSource?: string;
   forceExpand?: boolean;
 }) {
   const contentRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(forceExpand);
   const [isLong, setIsLong] = useState(() => hasLikelyLongUserText(text));
+  const parsed = useMemo(() => extractLeadingQuote(text), [text]);
 
   useEffect(() => {
     if (forceExpand) {
@@ -1104,9 +1114,26 @@ const UserMessageText = memo(function UserMessageText({
           ref={contentRef}
           data-message-body="true"
           data-translatable="true"
+          data-quotable="true"
+          data-quote-source={quoteSource}
           className={`min-w-0 w-full max-w-[42em] whitespace-pre-wrap [overflow-wrap:anywhere] ${isLong && !expanded ? 'max-h-48 overflow-hidden' : ''}`}
         >
-          <RichText text={text} />
+          {parsed.quote ? (
+            <>
+              <blockquote
+                data-testid="user-message-quote"
+                title={parsed.quote}
+                className={parsed.body ? 'buddy-user-quote mb-2' : 'buddy-user-quote'}
+              >
+                <div className="buddy-quote-clamp">
+                  <RichText text={parsed.quote} />
+                </div>
+              </blockquote>
+              {parsed.body ? <RichText text={parsed.body} /> : null}
+            </>
+          ) : (
+            <RichText text={text} />
+          )}
         </div>
         {isLong && !expanded ? (
           <div
@@ -1217,7 +1244,13 @@ const UserMessageFooter = memo(function UserMessageFooter({ text }: { text: stri
   );
 });
 
-const AssistantMessageFooter = memo(function AssistantMessageFooter({ text }: { text: string }) {
+const AssistantMessageFooter = memo(function AssistantMessageFooter({
+  text,
+  sourceLabel,
+}: {
+  text: string;
+  sourceLabel?: string;
+}) {
   const { t } = useTranslation();
   const { state, announcement, triggerCopy } = useCopyFeedback(
     t('chat.responseCopied'),
@@ -1238,7 +1271,7 @@ const AssistantMessageFooter = memo(function AssistantMessageFooter({ text }: { 
       </button>
       <button
         type="button"
-        onClick={() => emitBuddySignal({ kind: 'quote', text })}
+        onClick={() => emitBuddySignal({ kind: 'quote', text, ...(sourceLabel ? { sourceLabel } : {}) })}
         aria-label={t('chat.quoteReply')}
         title={t('chat.quoteReply')}
         className="inline-flex size-6 items-center justify-center rounded-md text-ink-quaternary transition-colors hover:bg-surface-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent"

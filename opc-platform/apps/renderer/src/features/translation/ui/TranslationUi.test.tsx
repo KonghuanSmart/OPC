@@ -23,9 +23,48 @@ describe('Translation overlay UI components', () => {
     expect(html).toContain('data-testid="selection-translate-trigger"');
     expect(html).toContain('bg-warning');
     expect(html).toContain(String(TRANSLATE_MAX_CHARS + 50));
+    expect(html).not.toContain('data-testid="selection-quote-trigger"');
   });
 
-  it('renders custom context menu with copy, primary translate item, and over-limit badge', () => {
+  it('renders dual-action Quote & Translate toolbar when selection is quotable', () => {
+    const zhHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n.cloneInstance({ lng: 'zh-CN' })}>
+        <SelectionTranslateTrigger
+          position={{ left: 100, top: 200 }}
+          charCount={32}
+          overLimit={false}
+          onOpen={vi.fn()}
+          onQuote={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    expect(zhHtml).toContain('role="toolbar"');
+    expect(zhHtml).toContain('focusgroup="toolbar wrap"');
+    expect(zhHtml).toContain('data-testid="selection-action-toolbar"');
+    expect(zhHtml).toContain('data-testid="selection-quote-trigger"');
+    expect(zhHtml).toContain('data-testid="selection-translate-trigger"');
+    expect(zhHtml).toContain('role="separator"');
+    expect(zhHtml).toContain('引用提问');
+    expect(zhHtml).toContain('翻译');
+
+    const enHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n.cloneInstance({ lng: 'en-US' })}>
+        <SelectionTranslateTrigger
+          position={{ left: 100, top: 200 }}
+          charCount={32}
+          overLimit={false}
+          onOpen={vi.fn()}
+          onQuote={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+
+    expect(enHtml).toContain('Ask');
+    expect(enHtml).toContain('Translate');
+  });
+
+  it('renders custom context menu with copy, quote-ask when quotable, primary translate item, and over-limit badge', () => {
     const html = renderToStaticMarkup(
       <I18nextProvider i18n={i18n.cloneInstance({ lng: 'zh-CN' })}>
         <SelectionContextMenu
@@ -34,6 +73,7 @@ describe('Translation overlay UI components', () => {
           overLimit={true}
           targetLanguage="en"
           onCopy={vi.fn()}
+          onQuote={vi.fn()}
           onTranslate={vi.fn()}
         />
       </I18nextProvider>,
@@ -41,9 +81,25 @@ describe('Translation overlay UI components', () => {
 
     expect(html).toContain('data-testid="selection-context-menu"');
     expect(html).toContain('复制');
+    expect(html).toContain('data-testid="context-menu-quote-ask"');
+    expect(html).toContain('引用提问');
     expect(html).toContain('翻译成「English」');
     expect(html).toContain('2450');
     expect(html).toContain('翻译为其他语言');
+
+    const nonQuotableHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n.cloneInstance({ lng: 'en-US' })}>
+        <SelectionContextMenu
+          position={{ left: 80, top: 120, submenuSide: 'right' }}
+          charCount={20}
+          overLimit={false}
+          targetLanguage="zh-CN"
+          onCopy={vi.fn()}
+          onTranslate={vi.fn()}
+        />
+      </I18nextProvider>,
+    );
+    expect(nonQuotableHtml).not.toContain('data-testid="context-menu-quote-ask"');
   });
 
   it('renders minimal popover card in awaiting-truncate state without char badge or source box', () => {

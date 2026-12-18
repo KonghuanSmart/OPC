@@ -267,6 +267,7 @@ export function ChatFilePathChip({
     <span className="inline-flex max-w-full flex-wrap items-center gap-1 align-baseline">
       <button
         type="button"
+        data-allow-selection-actions="true"
         onClick={(event) => void handleClick(event)}
         title={
           hasDesktopBridge

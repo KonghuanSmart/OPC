@@ -13,16 +13,16 @@ import {
 
 describe('memoryLifecycle', () => {
   it('grows effective half-life with recall hits so hot entries outlive untouched ones', () => {
-    const base = HALF_LIFE_PLAYBOOK_DAYS; // 45 days
-    expect(effectiveHalfLifeDays(base, 0)).toBe(45);
-    expect(effectiveHalfLifeDays(base, 3)).toBe(90);
-    expect(effectiveHalfLifeDays(base, 7)).toBe(112.5);
+    const base = HALF_LIFE_PLAYBOOK_DAYS; // 30 days
+    expect(effectiveHalfLifeDays(base, 0)).toBe(30);
+    expect(effectiveHalfLifeDays(base, 3)).toBe(60);
+    expect(effectiveHalfLifeDays(base, 7)).toBe(75);
 
     const now = Date.UTC(2026, 11, 14);
-    const ninetyDaysAgo = now - 90 * DAY_MS;
+    const sixtyDaysAgo = now - 60 * DAY_MS;
 
-    const coldRetention = computeRetention({ lastTouchedAt: ninetyDaysAgo, hits: 0 }, base, now);
-    const hotRetention = computeRetention({ lastTouchedAt: ninetyDaysAgo, hits: 7 }, base, now);
+    const coldRetention = computeRetention({ lastTouchedAt: sixtyDaysAgo, hits: 0 }, base, now);
+    const hotRetention = computeRetention({ lastTouchedAt: sixtyDaysAgo, hits: 7 }, base, now);
 
     expect(coldRetention).toBeCloseTo(PLAYBOOK_ARCHIVE_RETENTION, 4);
     expect(hotRetention).toBeGreaterThan(0.55);

@@ -4,7 +4,12 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MarkdownMemoryStore, MAX_PLAYBOOK_ENTRIES } from './markdownMemoryStore';
 import { DAY_MS } from './memoryLifecycle';
-import { MemoryReflector, parseReflectionPatch, type TranscriptMessageForReflection } from './memoryReflector';
+import {
+  MemoryReflector,
+  parsePlaybookAuditPatch,
+  parseReflectionPatch,
+  type TranscriptMessageForReflection,
+} from './memoryReflector';
 import { MemorySearchIndex } from './memorySearchIndex';
 
 describe('MemoryReflector', () => {
@@ -152,31 +157,34 @@ describe('MemoryReflector', () => {
       createdAt: Date.UTC(2026, 11, 14),
     });
 
-    let capturedPrompt = '';
+    let capturedIncrementalPrompt = '';
     const reflector = new MemoryReflector({
       store,
       index,
       readMessagesSince: () => messages,
       complete: async ({ userPrompt }) => {
-        capturedPrompt = userPrompt;
-        return JSON.stringify({
-          playbookReplace: [
-            {
-              section: '领域15',
-              old: 'unique_err_15',
-              next: '避免：领域 15 的 unique_err_15 问题 → 正确做法：升级使用 v2_fix_15',
-            },
-          ],
-          playbookRemove: ['unique_err_1'],
-        });
+        if (!capturedIncrementalPrompt) {
+          capturedIncrementalPrompt = userPrompt;
+          return JSON.stringify({
+            playbookReplace: [
+              {
+                section: '领域15',
+                old: 'unique_err_15',
+                next: '避免：领域 15 的 unique_err_15 问题 → 正确做法：升级使用 v2_fix_15',
+              },
+            ],
+            playbookRemove: ['unique_err_1'],
+          });
+        }
+        return '{}';
       },
     });
 
     const run = await reflector.reflectNow();
     expect(run.status).toBe('done');
-    expect(capturedPrompt).toContain('unique_err_15');
+    expect(capturedIncrementalPrompt).toContain('unique_err_15');
     // Prompt is bounded to top-12 relevant entries rather than dumping all 30
-    const shownCount = (capturedPrompt.match(/unique_err_\d+/g) ?? []).length;
+    const shownCount = (capturedIncrementalPrompt.match(/unique_err_\d+/g) ?? []).length;
     expect(shownCount).toBeLessThanOrEqual(14);
     expect(store.readDoc('PLAYBOOK.md').content).toContain('v2_fix_15');
     expect(store.readDoc('PLAYBOOK.md').content).not.toContain('unique_err_1 ');
@@ -280,6 +288,129 @@ describe('MemoryReflector', () => {
     await reflector.reflectNow();
     expect(complete).toHaveBeenCalledTimes(1);
 
+    reflector.dispose();
+  });
+
+  it('parses ID-addressed playbook audit JSON including numeric and #prefixed string IDs', () => {
+    const parsed = parsePlaybookAuditPatch(
+      '```json\n{"merges":[{"section":"构建","ids":[2,"#5",2,0,-1],"next":"合并条"}],"archiveIds":["#7",9,9],"removeIds":["12","bad"]}\n```',
+    );
+    expect(parsed).toEqual({
+      merges: [{ section: '构建', ids: [2, 5], next: '合并条' }],
+      archiveIds: [7, 9],
+      removeIds: [12],
+    });
+  });
+
+  it('reduces a 59-entry PLAYBOOK via ID-addressed 4D audit instead of pinning at 60/60', async () => {
+    const now = Date.UTC(2026, 11, 16, 12, 0);
+    const index = new MemorySearchIndex(store);
+    store.addRule('回答必须使用简体中文并先给结论', { reason: 'seed' });
+
+    for (let i = 1; i <= 59; i += 1) {
+      store.upsertPlaybookEntry(
+        `场景${Math.ceil(i / 10)}`,
+        `避免：问题 item_err_${i} 引发失败 → 正确做法：使用方案 item_fix_${i}`,
+        'seed',
+        now - i * DAY_MS,
+      );
+    }
+    expect(store.countPlaybookEntries()).toBe(59);
+
+    messages.push(
+      { id: 'm-new-1', senderId: 'user', text: '今天遇到两个新坑：new_err_a 和 new_err_b', createdAt: now },
+    );
+
+    let auditPrompt = '';
+    const reflector = new MemoryReflector({
+      store,
+      index,
+      now: () => now,
+      readMessagesSince: () => messages,
+      complete: async ({ systemPrompt, userPrompt }) => {
+        if (systemPrompt.includes('四维质量审计')) {
+          auditPrompt = userPrompt;
+          return JSON.stringify({
+            merges: [
+              {
+                section: '场景1',
+                ids: [1, 2],
+                next: '避免：item_err_1 与 item_err_2 合并根因 → 正确做法：统一采用 merged_fix_1_2',
+              },
+              {
+                section: '场景2',
+                ids: [11, 12, 13],
+                next: '避免：item_err_11..13 合并根因 → 正确做法：统一采用 merged_fix_11_13',
+              },
+            ],
+            archiveIds: [20, 21, 22, 23, 24, 25],
+            removeIds: [30, 31, 32, 33],
+          });
+        }
+        return JSON.stringify({
+          playbookUpserts: [
+            { section: '新场景', entry: '避免：触发 new_err_a 报错 → 正确做法：改用 new_fix_a' },
+            { section: '新场景', entry: '避免：触发 new_err_b 报错 → 正确做法：改用 new_fix_b' },
+          ],
+        });
+      },
+    });
+
+    const run = await reflector.reflectNow();
+    expect(run.status).toBe('done');
+    // Prompt includes RULES.md context and #1..#61 numbered list
+    expect(auditPrompt).toContain('回答必须使用简体中文并先给结论');
+    expect(auditPrompt).toContain('#1 [');
+    expect(auditPrompt).toContain('#61 [');
+
+    // 59 + 2 added = 61; merged (2->1: -1, 3->1: -2), archived 6 (-6), removed 4 (-4) => 48 entries!
+    expect(store.countPlaybookEntries()).toBe(48);
+    expect(run.changedFiles).toContain('PLAYBOOK.md');
+    expect(run.changedFiles).toContain('archive/PLAYBOOK.md');
+    expect(run.summary).toContain('避坑 61 → 48 条：合并 2 组、归档 6 条过时/一次性、清理 4 条冗余');
+
+    // Archived entries remain searchable when includeArchive is enabled.
+    const hits = index.search('item_err_20', { includeArchive: true });
+    expect(hits.some((h) => h.relPath === 'archive/PLAYBOOK.md')).toBe(true);
+    reflector.dispose();
+  });
+
+  it('audits PLAYBOOK on manual reflectNow when >= 10 entries, but skips auto housekeeping below soft threshold (40)', async () => {
+    const now = Date.UTC(2026, 11, 16, 12, 0);
+    for (let i = 1; i <= 12; i += 1) {
+      store.upsertPlaybookEntry(
+        '执行经验',
+        `避免：低频条目 manual_err_${i} → 正确做法：改用 manual_fix_${i}`,
+        'seed',
+        now - i * DAY_MS,
+      );
+    }
+
+    const complete = vi.fn(async () =>
+      JSON.stringify({
+        archiveIds: [1, 2],
+        removeIds: [3],
+      }),
+    );
+
+    const reflector = new MemoryReflector({
+      store,
+      now: () => now,
+      readMessagesSince: () => [],
+      complete,
+    });
+
+    // Background housekeeping at 12 entries (< 40) should NOT call LLM
+    await reflector.runHousekeepingIfDue();
+    expect(complete).toHaveBeenCalledTimes(0);
+    expect(store.countPlaybookEntries()).toBe(12);
+
+    // Manual "立即整理记忆" at 12 entries (>= 10) SHOULD run 4D audit and reduce 12 -> 9
+    const manualRun = await reflector.reflectNow();
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(manualRun.status).toBe('done');
+    expect(store.countPlaybookEntries()).toBe(9);
+    expect(manualRun.summary).toContain('避坑 12 → 9 条：归档 2 条过时/一次性、清理 1 条冗余');
     reflector.dispose();
   });
 });

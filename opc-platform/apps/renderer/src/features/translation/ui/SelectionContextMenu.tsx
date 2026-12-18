@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, ChevronRight, Copy, Languages } from 'lucide-react';
+import { Check, ChevronRight, Copy, Languages, Quote } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   TRANSLATE_LANGUAGES,
@@ -14,6 +14,7 @@ interface SelectionContextMenuProps {
   overLimit: boolean;
   targetLanguage: TranslateTargetLanguage;
   onCopy: () => void;
+  onQuote?: () => void;
   onTranslate: (targetLanguage: TranslateTargetLanguage) => void;
 }
 
@@ -28,6 +29,7 @@ export function SelectionContextMenu({
   overLimit,
   targetLanguage,
   onCopy,
+  onQuote,
   onTranslate,
 }: SelectionContextMenuProps) {
   const { t } = useTranslation();
@@ -56,12 +58,27 @@ export function SelectionContextMenu({
       <button
         type="button"
         role="menuitem"
+        onMouseEnter={() => setSubmenuOpen(false)}
         onClick={onCopy}
         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-ink transition-colors hover:bg-surface-hover"
       >
         <Copy className="size-3.5 shrink-0 text-ink-tertiary" aria-hidden="true" />
         <span className="flex-1 truncate">{t('translation.copySelection')}</span>
       </button>
+
+      {onQuote ? (
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="context-menu-quote-ask"
+          onMouseEnter={() => setSubmenuOpen(false)}
+          onClick={onQuote}
+          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm font-medium text-ink transition-colors hover:bg-accent-soft/60"
+        >
+          <Quote className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
+          <span className="flex-1 truncate">{t('translation.quoteAsk')}</span>
+        </button>
+      ) : null}
 
       <div className="my-1 h-px bg-line/80" role="separator" />
 

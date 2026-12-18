@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { ArrowUp, LoaderCircle, Mic, Paperclip, Square, X } from 'lucide-react';
+import { ArrowUp, CornerDownRight, LoaderCircle, Mic, Paperclip, Square, X } from 'lucide-react';
 import {
   MAX_CHAT_ATTACHMENT_BYTES,
   MAX_CHAT_ATTACHMENTS_PER_MESSAGE,
@@ -8,6 +8,13 @@ import {
   type ChatAttachmentRef,
 } from '@opc/shared/domain';
 import { useTranslation } from 'react-i18next';
+import {
+  composeMessageWithQuote,
+  createComposerQuote,
+  extractLeadingQuote,
+  replaceComposerQuote,
+  type ComposerQuoteItem,
+} from '../model/composerQuotes';
 import { useVoiceRecorder } from '../model/useVoiceRecorder';
 import {
   applyVoiceSegment,
@@ -45,10 +52,11 @@ export const Composer = memo(function Composer({ onSend, history, busy = false, 
   const { t } = useTranslation();
   const profile = useCompanyProfile();
   const currentAssistantName = assistantName(profile, t('company.assistantFallback'));
-  const inputPlaceholder = t('chat.inputPlaceholder', { name: currentAssistantName });
   const [text, setText] = useState('');
+  const [quote, setQuote] = useState<ComposerQuoteItem | null>(null);
   const [historyIndex, setHistoryIndex] = useState<number | null>(null);
   const [historyDraft, setHistoryDraft] = useState('');
+  const [historyQuoteDraft, setHistoryQuoteDraft] = useState<ComposerQuoteItem | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [attachments, setAttachments] = useState<ChatAttachmentRef[]>([]);
@@ -61,8 +69,13 @@ export const Composer = memo(function Composer({ onSend, history, busy = false, 
   const lastTypingSignalRef = useRef(0);
   const textRef = useRef('');
   textRef.current = text;
+  const quoteRef = useRef<ComposerQuoteItem | null>(quote);
+  quoteRef.current = quote;
   const attachmentsRef = useRef<ChatAttachmentRef[]>(attachments);
   attachmentsRef.current = attachments;
+  const inputPlaceholder = quote
+    ? t('chat.quoteAskPlaceholder')
+    : t('chat.inputPlaceholder', { name: currentAssistantName });
   const voiceDraftRef = useRef<LiveVoiceDraftState | null>(null);
   const preVoiceTextRef = useRef<string | null>(null);
   const stopIntentRef = useRef<'draft' | 'send' | null>(null);
@@ -136,27 +149,28 @@ export const Composer = memo(function Composer({ onSend, history, busy = false, 
   useEffect(() => {
     return subscribeBuddySignal((signal) => {
       if (signal.kind !== 'quote') return;
-      const snippet = signal.text.trim();
-      if (!snippet) return;
-      const maxLen = 400;
-      const clipped = snippet.length > maxLen ? `${snippet.slice(0, maxLen).trimEnd()}…` : snippet;
-      const quoted = clipped
-        .split(/\r?\n/)
-        .map((line) => `> ${line}`)
-        .join('\n');
-      setText((current) => {
-        const next = current.trim() ? `${current.trimEnd()}\n\n${quoted}\n\n` : `${quoted}\n\n`;
-        window.requestAnimationFrame(() => {
-          inputRef.current?.focus();
-          inputRef.current?.setSelectionRange(next.length, next.length);
-        });
+      if (!signal.text.trim()) return;
+      setQuote((current) => {
+        const next = replaceComposerQuote(current, signal.text, signal.sourceLabel);
+        quoteRef.current = next;
         return next;
+      });
+      setHistoryIndex(null);
+      setHistoryDraft('');
+      setHistoryQuoteDraft(null);
+      window.requestAnimationFrame(() => {
+        const input = inputRef.current;
+        if (!input) return;
+        input.focus();
+        const len = textRef.current.length;
+        input.setSelectionRange(len, len);
       });
     });
   }, []);
   const resetHistory = () => {
     setHistoryIndex(null);
     setHistoryDraft('');
+    setHistoryQuoteDraft(null);
   };
   const applyLiveVoiceSegment = useCallback(
     (itemId: string, chunkText: string, committed: boolean) => {
@@ -240,7 +254,7 @@ export const Composer = memo(function Composer({ onSend, history, busy = false, 
   const voicePhase = voice.state === 'idle' ? null : voice.state;
   const isVoiceActive = voicePhase !== null;
   const isVoicePill = isVoiceActive && text.length === 0;
-  const canSend = text.trim().length > 0 || attachments.length > 0;
+  const canSend = text.trim().length > 0 || attachments.length > 0 || quote !== null;
 
   useLayoutEffect(() => {
     if (!isVoicePill) resizeInput();
@@ -318,8 +332,12 @@ export const Composer = memo(function Composer({ onSend, history, busy = false, 
   }, [appendAttachments]);
 
   const sendDraftNow = useCallback(
-    (rawText: string, outgoingAttachments: readonly ChatAttachmentRef[]): boolean => {
-      const value = rawText.trim();
+    (
+      rawText: string,
+      outgoingAttachments: readonly ChatAttachmentRef[],
+      outgoingQuote: ComposerQuoteItem | null = quoteRef.current,
+    ): boolean => {
+      const value = composeMessageWithQuote(outgoingQuote, rawText);
       if (!value && outgoingAttachments.length === 0) return false;
       onSend(value, [], [...outgoingAttachments]);
       emitBuddySignal({ kind: 'sent' });
@@ -329,6 +347,8 @@ export const Composer = memo(function Composer({ onSend, history, busy = false, 
       textRef.current = '';
       setText('');
       setAttachments([]);
+      quoteRef.current = null;
+      setQuote(null);
       resetHistory();
       window.requestAnimationFrame(() => inputRef.current?.focus());
       return true;
@@ -371,7 +391,7 @@ export const Composer = memo(function Composer({ onSend, history, busy = false, 
     stopIntentRef.current = null;
     setStopIntent(null);
     if (result.cancelled || intent !== 'send') return;
-    const sent = sendDraftNow(textRef.current, attachmentsRef.current);
+    const sent = sendDraftNow(textRef.current, attachmentsRef.current, quoteRef.current);
     if (!sent && result.ok) {
       setVoiceError(t('chat.speech.emptyTranscript'));
     }
@@ -398,7 +418,7 @@ export const Composer = memo(function Composer({ onSend, history, busy = false, 
       return;
     }
     if (voice.state !== 'idle') return;
-    sendDraftNow(textRef.current, attachmentsRef.current);
+    sendDraftNow(textRef.current, attachmentsRef.current, quoteRef.current);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -427,6 +447,14 @@ export const Composer = memo(function Composer({ onSend, history, busy = false, 
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (history.length === 0) return;
 
+    const recallHistoryEntry = (rawEntry: string) => {
+      const parsed = extractLeadingQuote(rawEntry);
+      const recalledQuote = parsed.quote ? createComposerQuote(parsed.quote) : null;
+      quoteRef.current = recalledQuote;
+      setQuote(recalledQuote);
+      applyComposerText(parsed.body);
+    };
+
     const input = event.currentTarget;
     if (event.key === 'ArrowUp') {
       if (historyIndex === null) {
@@ -435,8 +463,9 @@ export const Composer = memo(function Composer({ onSend, history, busy = false, 
         if (input.value.length > 0 && (input.selectionStart !== 0 || input.selectionEnd !== 0)) return;
         event.preventDefault();
         setHistoryDraft(text);
+        setHistoryQuoteDraft(quote);
         setHistoryIndex(0);
-        applyComposerText(history[0] ?? '');
+        recallHistoryEntry(history[0] ?? '');
         return;
       }
       if (historyIndex >= history.length - 1) {
@@ -446,7 +475,7 @@ export const Composer = memo(function Composer({ onSend, history, busy = false, 
       event.preventDefault();
       const next = historyIndex + 1;
       setHistoryIndex(next);
-      applyComposerText(history[next] ?? '');
+      recallHistoryEntry(history[next] ?? '');
       return;
     }
 
@@ -454,13 +483,16 @@ export const Composer = memo(function Composer({ onSend, history, busy = false, 
     event.preventDefault();
     if (historyIndex === 0) {
       setHistoryIndex(null);
+      quoteRef.current = historyQuoteDraft;
+      setQuote(historyQuoteDraft);
       applyComposerText(historyDraft);
       setHistoryDraft('');
+      setHistoryQuoteDraft(null);
       return;
     }
     const next = historyIndex - 1;
     setHistoryIndex(next);
-    applyComposerText(history[next] ?? '');
+    recallHistoryEntry(history[next] ?? '');
   };
 
   const shortcuts = useEffectiveShortcuts();
@@ -548,9 +580,32 @@ export const Composer = memo(function Composer({ onSend, history, busy = false, 
           ? t('chat.speech.transcribing')
           : '';
 
+  const removeQuote = useCallback(() => {
+    quoteRef.current = null;
+    setQuote(null);
+    if (historyIndex !== null) {
+      setHistoryIndex(null);
+      setHistoryDraft(textRef.current);
+      setHistoryQuoteDraft(null);
+    }
+  }, [historyIndex]);
+
   return (
     <div className="buddy-composer-wrap shrink-0 px-6 pt-1 pb-5">
-      {attachments.length > 0 ? <AttachmentTray attachments={attachments} withExtraMargin={festivalTheme !== 'none'} onRemove={(id) => setAttachments((current) => current.filter((item) => item.id !== id))} /> : null}
+      {attachments.length > 0 ? (
+        <AttachmentTray
+          attachments={attachments}
+          withExtraMargin={festivalTheme !== 'none' && quote === null}
+          onRemove={(id) => setAttachments((current) => current.filter((item) => item.id !== id))}
+        />
+      ) : null}
+      {quote ? (
+        <ComposerQuoteTray
+          quote={quote}
+          withExtraMargin={festivalTheme !== 'none'}
+          onRemove={removeQuote}
+        />
+      ) : null}
       {attachmentError ? <div className="buddy-attachment-error mx-auto mb-2 w-full max-w-[760px]" role="status">{attachmentError}</div> : null}
       <div
         className={`buddy-composer-bar mx-auto flex w-full max-w-[760px] flex-col ${isVoicePill ? 'buddy-composer-voice-pill rounded-full' : 'rounded-[20px]'} ${isVoiceActive ? 'buddy-composer-recording' : ''} ${dragging ? 'buddy-composer-dragging' : ''}`}
@@ -791,6 +846,62 @@ function AttachmentChip({ file, onRemove }: { file: ChatAttachmentRef; onRemove:
         </span>
       </button>
       <button type="button" className="buddy-attachment-remove" onClick={onRemove} aria-label={`移除 ${file.name}`} title="移除附件"><X size={14} strokeWidth={2.2} /></button>
+    </div>
+  );
+}
+
+export interface ComposerQuoteTrayProps {
+  quote: ComposerQuoteItem | null;
+  withExtraMargin?: boolean;
+  onRemove: () => void;
+}
+
+export function ComposerQuoteTray({
+  quote,
+  withExtraMargin = false,
+  onRemove,
+}: ComposerQuoteTrayProps) {
+  const { t } = useTranslation();
+
+  if (!quote) return null;
+
+  return (
+    <div
+      data-testid="composer-quote-tray"
+      className={`buddy-quote-tray mx-auto ${withExtraMargin ? 'mb-4' : 'mb-2'} w-full max-w-[760px]`}
+      aria-label={t('chat.quoteTray.regionLabel')}
+    >
+      <div data-testid="composer-quote-card" className="buddy-quote-card group">
+        <span className="buddy-quote-icon" aria-hidden="true">
+          <CornerDownRight size={14} strokeWidth={2} />
+        </span>
+
+        <div className="min-w-0 flex-1">
+          {quote.sourceLabel ? (
+            <div className="mb-0.5 text-[11px] font-medium text-ink-tertiary">
+              {t('chat.quoteTray.fromSource', { source: quote.sourceLabel })}
+            </div>
+          ) : null}
+          <p
+            data-testid="composer-quote-text"
+            title={quote.text}
+            className="buddy-quote-clamp buddy-quote-text"
+          >
+            {quote.text}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          data-testid="composer-quote-remove"
+          onClick={onRemove}
+          aria-label={t('chat.quoteTray.remove')}
+          title={t('chat.quoteTray.remove')}
+          className="buddy-quote-remove"
+        >
+          <X size={14} strokeWidth={2.2} aria-hidden="true" />
+        </button>
+      </div>
     </div>
   );
 }
