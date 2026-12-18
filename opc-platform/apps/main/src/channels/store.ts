@@ -17,15 +17,12 @@ import type {
   TelegramChannelSettingsView,
   QQChannelSettingsPatch,
   QQChannelSettingsView,
-  MilkyChannelSettingsPatch,
-  MilkyChannelSettingsView,
   OneBotChannelSettingsPatch,
   OneBotChannelSettingsView,
   WeComChannelSettingsPatch,
   WeComChannelSettingsView,
 } from '@opc/shared/domain';
 import { decryptSecret, encryptSecret } from '../models/keyCipher';
-import { DEFAULT_MILKY_BASE_URL } from './milky/milkyFormat';
 import { DEFAULT_ONEBOT_BASE_URL, DEFAULT_ONEBOT_WS_URL } from './onebot/onebotFormat';
 
 const FEISHU_CONFIG_KEY = 'channels.feishu.config';
@@ -41,8 +38,6 @@ const TELEGRAM_CONFIG_KEY = 'channels.telegram.config';
 const TELEGRAM_BOT_TOKEN_KEY = 'channels.telegram.botToken';
 const QQ_CONFIG_KEY = 'channels.qq.config';
 const QQ_SECRET_KEY = 'channels.qq.secret';
-const MILKY_CONFIG_KEY = 'channels.milky.config';
-const MILKY_ACCESS_TOKEN_KEY = 'channels.milky.accessToken';
 const ONEBOT_CONFIG_KEY = 'channels.onebot.config';
 const ONEBOT_ACCESS_TOKEN_KEY = 'channels.onebot.accessToken';
 const GITHUB_CONFIG_KEY = 'channels.github.config';
@@ -76,10 +71,6 @@ export interface TelegramInternalConfig extends TelegramChannelSettingsView {
 
 export interface QQInternalConfig extends QQChannelSettingsView {
   appSecret: string;
-}
-
-export interface MilkyInternalConfig extends MilkyChannelSettingsView {
-  accessToken: string;
 }
 
 export interface OneBotInternalConfig extends OneBotChannelSettingsView {
@@ -137,13 +128,6 @@ interface StoredQQConfig {
   appId?: string;
   sandbox?: boolean;
   markdownEnabled?: boolean;
-  mirrorToDesktop?: boolean;
-  access?: Partial<ChannelAccessConfig>;
-}
-
-interface StoredMilkyConfig {
-  enabled?: boolean;
-  baseUrl?: string;
   mirrorToDesktop?: boolean;
   access?: Partial<ChannelAccessConfig>;
 }
@@ -720,70 +704,6 @@ export class ChannelStore {
     };
   }
 
-  getMilkyConfig(): MilkyInternalConfig {
-    const stored = this.readJson<StoredMilkyConfig>(MILKY_CONFIG_KEY, {});
-    const accessToken = this.readEncryptedSecret(MILKY_ACCESS_TOKEN_KEY);
-    const baseUrl =
-      typeof stored.baseUrl === 'string' ? stored.baseUrl.trim().replace(/\/+$/, '') : '';
-    return {
-      enabled: typeof stored.enabled === 'boolean' ? stored.enabled : false,
-      baseUrl: baseUrl || DEFAULT_MILKY_BASE_URL,
-      hasAccessToken: accessToken.length > 0,
-      accessToken,
-      mirrorToDesktop:
-        typeof stored.mirrorToDesktop === 'boolean' ? stored.mirrorToDesktop : true,
-      access: normalizeAccess(stored.access),
-    };
-  }
-
-  getMilkySettingsView(): MilkyChannelSettingsView {
-    const full = this.getMilkyConfig();
-    return {
-      enabled: full.enabled,
-      baseUrl: full.baseUrl,
-      hasAccessToken: full.hasAccessToken,
-      mirrorToDesktop: full.mirrorToDesktop,
-      access: full.access,
-    };
-  }
-
-  updateMilkyConfig(patch: MilkyChannelSettingsPatch): { connectionChanged: boolean } {
-    const current = this.getMilkyConfig();
-    const nextEnabled = typeof patch.enabled === 'boolean' ? patch.enabled : current.enabled;
-    const nextBaseUrl =
-      typeof patch.baseUrl === 'string'
-        ? patch.baseUrl.trim().replace(/\/+$/, '') || DEFAULT_MILKY_BASE_URL
-        : current.baseUrl;
-    const nextMirror =
-      typeof patch.mirrorToDesktop === 'boolean'
-        ? patch.mirrorToDesktop
-        : current.mirrorToDesktop;
-    const nextAccess = normalizeAccess({
-      ...current.access,
-      ...(patch.access ?? {}),
-    });
-
-    let tokenChanged = false;
-    if (patch.accessToken !== undefined) {
-      const nextToken = patch.accessToken.trim();
-      tokenChanged = nextToken !== current.accessToken;
-      this.writeEncryptedSecret(MILKY_ACCESS_TOKEN_KEY, nextToken);
-    }
-
-    const storedPayload: StoredMilkyConfig = {
-      enabled: nextEnabled,
-      baseUrl: nextBaseUrl,
-      mirrorToDesktop: nextMirror,
-      access: nextAccess,
-    };
-    this.writeSetting(MILKY_CONFIG_KEY, JSON.stringify(storedPayload));
-
-    return {
-      connectionChanged:
-        nextEnabled !== current.enabled || nextBaseUrl !== current.baseUrl || tokenChanged,
-    };
-  }
-
   getOneBotConfig(): OneBotInternalConfig {
     const stored = this.readJson<StoredOneBotConfig>(ONEBOT_CONFIG_KEY, {});
     const accessToken = this.readEncryptedSecret(ONEBOT_ACCESS_TOKEN_KEY);
@@ -1185,15 +1105,6 @@ export class ChannelStore {
           },
         });
       }
-    } else if (target.channelId === 'milky') {
-      const config = this.getMilkyConfig();
-      if (!config.access.dmAllowlist.includes(target.senderId)) {
-        this.updateMilkyConfig({
-          access: {
-            dmAllowlist: [...config.access.dmAllowlist, target.senderId],
-          },
-        });
-      }
     } else if (target.channelId === 'onebot') {
       const config = this.getOneBotConfig();
       if (!config.access.dmAllowlist.includes(target.senderId)) {
@@ -1308,24 +1219,6 @@ export class ChannelStore {
         return;
       }
       this.updateTelegramConfig({
-        access: {
-          groupAllowlist: config.access.groupAllowlist.filter((id) => id !== entryId),
-        },
-      });
-      return;
-    }
-
-    if (channelId === 'milky') {
-      const config = this.getMilkyConfig();
-      if (kind === 'dm') {
-        this.updateMilkyConfig({
-          access: {
-            dmAllowlist: config.access.dmAllowlist.filter((id) => id !== entryId),
-          },
-        });
-        return;
-      }
-      this.updateMilkyConfig({
         access: {
           groupAllowlist: config.access.groupAllowlist.filter((id) => id !== entryId),
         },

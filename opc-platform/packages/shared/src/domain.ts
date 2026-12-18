@@ -2601,22 +2601,6 @@ export interface QQChannelSettingsPatch {
   access?: Partial<ChannelAccessConfig>;
 }
 
-export interface MilkyChannelSettingsView {
-  enabled: boolean;
-  baseUrl: string;
-  hasAccessToken: boolean;
-  mirrorToDesktop: boolean;
-  access: ChannelAccessConfig;
-}
-
-export interface MilkyChannelSettingsPatch {
-  enabled?: boolean;
-  baseUrl?: string;
-  accessToken?: string;
-  mirrorToDesktop?: boolean;
-  access?: Partial<ChannelAccessConfig>;
-}
-
 export interface OneBotChannelSettingsView {
   enabled: boolean;
   baseUrl: string;
@@ -2752,11 +2736,6 @@ export interface QQChannelView extends ChannelViewBase {
   settings: QQChannelSettingsView;
 }
 
-export interface MilkyChannelView extends ChannelViewBase {
-  id: 'milky';
-  settings: MilkyChannelSettingsView;
-}
-
 export interface OneBotChannelView extends ChannelViewBase {
   id: 'onebot';
   settings: OneBotChannelSettingsView;
@@ -2769,7 +2748,6 @@ export type ChannelView =
   | WeComChannelView
   | TelegramChannelView
   | QQChannelView
-  | MilkyChannelView
   | OneBotChannelView
   | GitHubChannelView;
 

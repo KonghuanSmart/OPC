@@ -68,6 +68,10 @@ const HISTORY_MAX_TARGETS = 10;
 const HISTORY_ACTIVE_WINDOW_MS = 24 * 60 * 60_000;
 const MAX_RECENT_TARGETS = 50;
 
+const START_RETRY_BASE_MS = 1000;
+const START_RETRY_MAX_MS = 30_000;
+const START_RETRY_JITTER_MS = 500;
+
 const EMPTY_MESSAGE_ID_SET: ReadonlySet<string> = new Set<string>();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -400,6 +404,9 @@ export class OneBotPlugin implements ChannelPlugin {
   private recentPrivatePeers = new Map<string, RecentTargetActivity>();
   private lastConnectedAt: number | null = null;
   private historyBackfillRunning = false;
+  private startRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private startRetryAttempts = 0;
+  private startGeneration = 0;
   private status: ChannelRuntimeStatus = {
     channelId: 'onebot',
     transport: 'socket',
@@ -470,7 +477,16 @@ export class OneBotPlugin implements ChannelPlugin {
     this.ctx?.onStatusChange();
   }
 
+  private clearStartRetryTimer(): void {
+    if (this.startRetryTimer) {
+      clearTimeout(this.startRetryTimer);
+      this.startRetryTimer = null;
+    }
+  }
+
   private stopSocketOnly(): void {
+    this.startGeneration += 1;
+    this.clearStartRetryTimer();
     if (this.socketClient) {
       this.socketClient.stop();
       this.socketClient = null;
@@ -480,9 +496,42 @@ export class OneBotPlugin implements ChannelPlugin {
     this.botUin = null;
   }
 
+  private scheduleStartRetry(generation: number, message: string): void {
+    if (this.startGeneration !== generation) return;
+    this.setStatus({
+      state: 'reconnecting',
+      lastError: message,
+      lastErrorAt: Date.now(),
+    });
+    if (this.startRetryTimer) return;
+    const delay = Math.min(
+      START_RETRY_BASE_MS * 2 ** this.startRetryAttempts +
+        Math.floor(Math.random() * START_RETRY_JITTER_MS),
+      START_RETRY_MAX_MS,
+    );
+    this.startRetryAttempts += 1;
+    console.warn(`[channels:onebot] 连接失败，${delay}ms 后重试: ${message}`);
+    this.startRetryTimer = setTimeout(() => {
+      this.startRetryTimer = null;
+      if (this.startGeneration !== generation) return;
+      const ctx = this.ctx;
+      if (!ctx) return;
+      void this.runStartAttempt(ctx).catch((error) => {
+        console.warn(`[channels:onebot] 重试连接失败: ${describeError(error)}`);
+      });
+    }, delay);
+    this.startRetryTimer.unref?.();
+  }
+
   async start(ctx: ChannelPluginContext): Promise<void> {
+    this.startRetryAttempts = 0;
+    await this.runStartAttempt(ctx);
+  }
+
+  private async runStartAttempt(ctx: ChannelPluginContext): Promise<void> {
     this.ctx = ctx;
     this.stopSocketOnly();
+    const generation = this.startGeneration;
 
     const cfg = this.store.getOneBotConfig();
     if (!cfg.enabled) {
@@ -506,7 +555,7 @@ export class OneBotPlugin implements ChannelPlugin {
     } catch (error) {
       this.setStatus({
         state: 'error',
-        lastError: error instanceof Error ? error.message : String(error),
+        lastError: describeError(error),
         lastErrorAt: Date.now(),
       });
       return;
@@ -522,22 +571,16 @@ export class OneBotPlugin implements ChannelPlugin {
 
     try {
       const login = await api.getLoginInfo();
-      if (this.api !== api) return;
+      if (this.startGeneration !== generation) return;
       this.botUin = login.userId;
       this.setStatus({
         botName: login.nickname || String(login.userId),
         botOpenId: String(login.userId),
       });
     } catch (error) {
-      if (this.api !== api) return;
-      this.api = null;
-      this.botUin = null;
-      this.eventUrl = null;
-      this.setStatus({
-        state: 'error',
-        lastError: error instanceof Error ? error.message : String(error),
-        lastErrorAt: Date.now(),
-      });
+      if (this.startGeneration !== generation) return;
+      this.stopSocketOnly();
+      this.scheduleStartRetry(this.startGeneration, describeError(error));
       return;
     }
 
@@ -572,18 +615,15 @@ export class OneBotPlugin implements ChannelPlugin {
     try {
       await socketClient.start();
     } catch (error) {
-      if (this.socketClient === socketClient) {
-        this.setStatus({
-          state: 'error',
-          lastError: error instanceof Error ? error.message : String(error),
-          lastErrorAt: Date.now(),
-        });
-      }
+      if (this.startGeneration !== generation || this.socketClient !== socketClient) return;
+      this.stopSocketOnly();
+      this.scheduleStartRetry(this.startGeneration, describeError(error));
     }
   }
 
   async stop(): Promise<void> {
     this.stopSocketOnly();
+    this.startRetryAttempts = 0;
     const cfg = this.store.getOneBotConfig();
     this.setStatus({
       state: cfg.enabled ? 'disconnected' : 'disabled',
@@ -644,6 +684,8 @@ export class OneBotPlugin implements ChannelPlugin {
   }
 
   private handleSocketConnected(): void {
+    this.clearStartRetryTimer();
+    this.startRetryAttempts = 0;
     const previousConnectedAt = this.lastConnectedAt;
     this.lastConnectedAt = Date.now();
     this.setStatus({

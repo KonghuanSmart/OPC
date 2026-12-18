@@ -87,7 +87,6 @@ import { ChannelStore } from './channels/store';
 import {
   PiDeckBridge,
   PIDECK_BRIDGE_ONEBOT_ADDRESS,
-  PIDECK_BRIDGE_OWNER_ADDRESS,
 } from './pideck/pideckBridge';
 import { DealWatchService } from './dealwatch/dealWatchService';
 import { WatchdogHost } from './watchdog/host';
@@ -966,22 +965,8 @@ async function bootstrap(): Promise<void> {
     rulesPath: path.join(appPaths.userData, 'watch-rules.json'),
     send: ({ address, text, mentions, forceImage }) => {
       if (!channelManager) return Promise.resolve({ ok: false, error: '渠道服务未就绪' });
-      let resolvedAddress = address;
-      if (
-        address.startsWith('milky:group:') &&
-        !channelStore.getMilkyConfig().enabled &&
-        channelStore.getOneBotConfig().enabled
-      ) {
-        resolvedAddress = `onebot:group:${address.slice('milky:group:'.length)}`;
-      } else if (
-        address.startsWith('onebot:group:') &&
-        !channelStore.getOneBotConfig().enabled &&
-        channelStore.getMilkyConfig().enabled
-      ) {
-        resolvedAddress = `milky:group:${address.slice('onebot:group:'.length)}`;
-      }
       return channelManager.sendProactiveMessage({
-        address: resolvedAddress,
+        address,
         text,
         mentions,
         forceImage,
@@ -1000,15 +985,8 @@ async function bootstrap(): Promise<void> {
     },
     sendDm: async (text, address) => {
       if (!channelManager) return { ok: false, error: '渠道服务未就绪' };
-      const resolvedAddress =
-        address ??
-        (channelStore.getMilkyConfig().enabled
-          ? PIDECK_BRIDGE_OWNER_ADDRESS
-          : channelStore.getOneBotConfig().enabled
-            ? PIDECK_BRIDGE_ONEBOT_ADDRESS
-            : PIDECK_BRIDGE_OWNER_ADDRESS);
       return channelManager.sendProactiveMessage({
-        address: resolvedAddress,
+        address: address ?? PIDECK_BRIDGE_ONEBOT_ADDRESS,
         text,
       });
     },

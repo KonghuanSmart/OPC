@@ -105,10 +105,7 @@ export class DealWatchService {
   }
 
   handleGroupMessage(message: ChannelInboundMessage): boolean {
-    if (
-      (message.channelId !== 'milky' && message.channelId !== 'onebot') ||
-      message.chatKind !== 'group'
-    ) {
+    if (message.channelId !== 'onebot' || message.chatKind !== 'group') {
       return false;
     }
     if (this.isSelfMessage(message)) return false;
@@ -195,10 +192,7 @@ export class DealWatchService {
         const { rule, saved } = this.rules.addRule({
           keyword: command.keyword,
           sourceGroupId: DEFAULT_SOURCE_GROUP_ID,
-          targetAddress: groupTargetAddress(
-            DEFAULT_TARGET_GROUP_ID,
-            message.channelId === 'onebot' ? 'onebot' : 'milky',
-          ),
+          targetAddress: groupTargetAddress(DEFAULT_TARGET_GROUP_ID),
           mentionQQ: senderQQ,
           createdBy: senderQQ,
         });

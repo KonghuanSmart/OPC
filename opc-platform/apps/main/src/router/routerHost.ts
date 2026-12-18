@@ -1435,6 +1435,7 @@ function replyTargetFromPayload(
   };
 }
 
+/** 历史持久化的 Milky 目标与线程键仍需按 QQ 群处理。 */
 function isQqGroupTarget(target: TriggerReplyTarget | null | undefined): boolean {
   if (!target) return false;
   if (target.adapterId !== "milky" && target.adapterId !== "onebot") return false;

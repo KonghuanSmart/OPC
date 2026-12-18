@@ -16,7 +16,6 @@ import type {
   SlackChannelSettingsPatch,
   TelegramChannelSettingsPatch,
   QQChannelSettingsPatch,
-  MilkyChannelSettingsPatch,
   OneBotChannelSettingsPatch,
   TriggerReplyTarget,
   WeComChannelSettingsPatch,
@@ -67,6 +66,11 @@ interface PendingThinkingEntry {
 }
 
 const THINKING_TIMEOUT_MS = 3 * 60 * 1000;
+
+/** 旧版 Milky 渠道遗留的地址统一改投 OneBot。 */
+function normalizeLegacyAddress(address: string): string {
+  return address.startsWith('milky:') ? `onebot:${address.slice('milky:'.length)}` : address;
+}
 
 export class ChannelManager {
   private readonly plugins = new Map<string, ChannelPlugin>();
@@ -205,16 +209,6 @@ export class ChannelManager {
     const qq = this.plugins.get('qq');
     if (qq && connectionChanged && this.started) {
       await qq.start(this.buildPluginContext());
-    }
-    this.emitChanged();
-    return this.listViews();
-  }
-
-  async updateMilky(patch: MilkyChannelSettingsPatch): Promise<ChannelView[]> {
-    const { connectionChanged } = this.deps.store.updateMilkyConfig(patch);
-    const milky = this.plugins.get('milky');
-    if (milky && connectionChanged && this.started) {
-      await milky.start(this.buildPluginContext());
     }
     this.emitChanged();
     return this.listViews();
@@ -522,16 +516,17 @@ export class ChannelManager {
     fallbackText = '',
     options?: { forceImage?: boolean },
   ): Promise<{ ok: boolean; error?: string }> {
-    const plugin = this.findPluginByAddress(target.address, target.adapterId);
+    const address = normalizeLegacyAddress(target.address);
+    const plugin = this.findPluginByAddress(address, target.adapterId);
     if (!plugin) {
       return { ok: false, error: `未找到渠道插件: ${target.adapterId}` };
     }
 
-    await this.clearThinking(target.address, 'replied');
+    await this.clearThinking(address, 'replied');
 
     const attachments = this.resolveOutboundAttachments(response.blocks);
     const result = await plugin.sendMessage({
-      address: target.address,
+      address,
       text: fallbackText,
       blocks: response.blocks,
       ...(target.messageId ? { replyToMessageId: target.messageId } : {}),
@@ -540,7 +535,7 @@ export class ChannelManager {
     });
 
     if (result.ok) {
-      const known = this.resolveTargetTitle(target.address, plugin.id);
+      const known = this.resolveTargetTitle(address, plugin.id);
       if (plugin.shouldMirrorToDesktop() && this.deps.chat) {
         const textPreview =
           fallbackText ||
@@ -555,7 +550,7 @@ export class ChannelManager {
             channelId: plugin.id,
             channelName: plugin.name,
             chatKind: known?.chatKind ?? 'p2p',
-            chatId: plugin.extractDisplayChatId(target.address),
+            chatId: plugin.extractDisplayChatId(address),
             direction: 'outbound',
           },
         });
@@ -572,14 +567,15 @@ export class ChannelManager {
     mentions?: string[];
     forceImage?: boolean;
   }): Promise<{ ok: boolean; messageId?: string; error?: string }> {
-    const plugin = this.findPluginByAddress(input.address);
+    const address = normalizeLegacyAddress(input.address);
+    const plugin = this.findPluginByAddress(address);
     if (!plugin) {
-      return { ok: false, error: `无法识别目标渠道地址: ${input.address}` };
+      return { ok: false, error: `无法识别目标渠道地址: ${address}` };
     }
 
     const attachments = this.resolveOutboundAttachments(undefined, input.filePaths);
     const result = await plugin.sendMessage({
-      address: input.address,
+      address,
       text: input.text,
       ...(attachments.length > 0 ? { attachments } : {}),
       ...(input.mentions && input.mentions.length > 0 ? { mentions: input.mentions } : {}),
@@ -587,11 +583,11 @@ export class ChannelManager {
     });
 
     if (result.ok) {
-      const known = this.resolveTargetTitle(input.address, plugin.id);
-      const chatId = plugin.extractDisplayChatId(input.address);
+      const known = this.resolveTargetTitle(address, plugin.id);
+      const chatId = plugin.extractDisplayChatId(address);
       this.deps.store.recordTarget({
         channelId: plugin.id,
-        address: input.address,
+        address,
         chatKind: known?.chatKind ?? 'p2p',
         title: known?.title ?? chatId,
         lastActiveAt: Date.now(),
@@ -619,12 +615,15 @@ export class ChannelManager {
     target: TriggerReplyTarget,
     approval: { title: string; body: string; tool?: string },
   ): Promise<void> {
-    const plugin = this.findPluginByAddress(target.address, target.adapterId);
+    const plugin = this.findPluginByAddress(
+      normalizeLegacyAddress(target.address),
+      target.adapterId,
+    );
     if (!plugin) return;
 
     await plugin
       .sendMessage({
-        address: target.address,
+        address: normalizeLegacyAddress(target.address),
         text: `${approval.title}\n${approval.body}`,
         blocks: [
           {

@@ -3,7 +3,8 @@ import path from 'node:path';
 
 export const DEAL_WATCH_SUPER_ADMIN_QQ = '2296794234';
 
-const GROUP_TARGET_PREFIX = 'milky:group:';
+const GROUP_TARGET_PREFIX = 'onebot:group:';
+const LEGACY_MILKY_GROUP_PREFIX = 'milky:group:';
 
 const LEGACY_DEFAULT_RULE: Omit<WatchRule, 'createdAt'> = {
   id: 1,
@@ -38,15 +39,13 @@ export interface WatchRuleInput {
   createdBy: string;
 }
 
-export function groupTargetAddress(groupId: string, channelId: 'milky' | 'onebot' = 'milky'): string {
-  return channelId === 'onebot' ? `onebot:group:${groupId}` : `${GROUP_TARGET_PREFIX}${groupId}`;
+export function groupTargetAddress(groupId: string): string {
+  return `${GROUP_TARGET_PREFIX}${groupId}`;
 }
 
 export function targetGroupId(targetAddress: string): string {
-  for (const prefix of [GROUP_TARGET_PREFIX, 'onebot:group:']) {
-    if (targetAddress.startsWith(prefix)) {
-      return targetAddress.slice(prefix.length);
-    }
+  if (targetAddress.startsWith(GROUP_TARGET_PREFIX)) {
+    return targetAddress.slice(GROUP_TARGET_PREFIX.length);
   }
   return targetAddress;
 }
@@ -67,6 +66,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+function migrateTargetAddress(targetAddress: string): string {
+  if (!targetAddress.startsWith(LEGACY_MILKY_GROUP_PREFIX)) return targetAddress;
+  return `${GROUP_TARGET_PREFIX}${targetAddress.slice(LEGACY_MILKY_GROUP_PREFIX.length)}`;
+}
+
 function normalizeRule(raw: unknown): WatchRule | null {
   if (!isRecord(raw)) return null;
   const { id, keyword, sourceGroupId, targetAddress, mentionQQ, createdBy, createdAt } = raw;
@@ -81,7 +85,7 @@ function normalizeRule(raw: unknown): WatchRule | null {
     id,
     keyword: keyword.trim(),
     sourceGroupId,
-    targetAddress,
+    targetAddress: migrateTargetAddress(targetAddress),
     mentionQQ,
     createdBy,
     createdAt,

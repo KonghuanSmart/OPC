@@ -13,7 +13,6 @@ import {
 import { matchProjectInText, parseProjectMappings, type ProjectAliasMapping } from './projectMatch';
 
 export const PIDECK_BRIDGE_OWNER_QQ = '2296794234';
-export const PIDECK_BRIDGE_OWNER_ADDRESS = `milky:dm:${PIDECK_BRIDGE_OWNER_QQ}`;
 export const PIDECK_BRIDGE_ONEBOT_ADDRESS = `onebot:dm:${PIDECK_BRIDGE_OWNER_QQ}`;
 
 const STATE_VERSION = 1;
@@ -413,7 +412,7 @@ export class PiDeckBridge {
 
   async handleDirectMessage(message: ChannelInboundMessage): Promise<boolean> {
     if (message.chatKind !== 'p2p') return false;
-    if (message.channelId !== 'milky' && message.channelId !== 'onebot') return false;
+    if (message.channelId !== 'onebot') return false;
     if (message.senderId !== PIDECK_BRIDGE_OWNER_QQ) return false;
     const text = message.text.trim();
     if (!text) return true;
