@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Check, ChevronDown, ChevronRight, Search, X } from 'lucide-react';
 import {
@@ -257,191 +258,194 @@ export function ModelPicker({
         <ChevronDown className="size-3.5 shrink-0 text-ink-quaternary" />
       </button>
 
-      {open ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-          onMouseDown={() => setOpen(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={title}
-            data-testid="model-picker"
-            className="flex max-h-[80vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-popover"
-            onMouseDown={(event) => event.stopPropagation()}
-          >
-            <header className="flex items-center gap-2 border-b border-line px-3 py-2.5">
-              <Search className="size-3.5 shrink-0 text-ink-quaternary" />
-              <input
-                ref={searchRef}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                aria-label={t('models.picker.search')}
-                placeholder={t('models.picker.search')}
-                spellCheck={false}
-                className="h-7 min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-quaternary"
-              />
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                aria-label={t('common.close')}
-                title={t('common.close')}
-                className="flex size-6 shrink-0 items-center justify-center rounded text-ink-tertiary transition-colors hover:bg-ink/5 hover:text-ink"
-              >
-                <X className="size-3.5" />
-              </button>
-            </header>
-
+      {open && typeof document !== 'undefined'
+        ? createPortal(
             <div
-              className="min-h-0 flex-1 overflow-y-auto px-2 py-2"
-              onScroll={() => setLevelMenu(null)}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+              onMouseDown={() => setOpen(false)}
             >
-              {clearLabel && !needle ? (
-                <button
-                  type="button"
-                  data-testid="model-picker-clear"
-                  onClick={() => {
-                    onClear?.();
-                    setOpen(false);
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-ink/5"
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label={title}
+                data-testid="model-picker"
+                className="flex max-h-[80vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-popover"
+                onMouseDown={(event) => event.stopPropagation()}
+              >
+                <header className="flex items-center gap-2 border-b border-line px-3 py-2.5">
+                  <Search className="size-3.5 shrink-0 text-ink-quaternary" />
+                  <input
+                    ref={searchRef}
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    aria-label={t('models.picker.search')}
+                    placeholder={t('models.picker.search')}
+                    spellCheck={false}
+                    className="h-7 min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-quaternary"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setOpen(false)}
+                    aria-label={t('common.close')}
+                    title={t('common.close')}
+                    className="flex size-6 shrink-0 items-center justify-center rounded text-ink-tertiary transition-colors hover:bg-ink/5 hover:text-ink"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </header>
+
+                <div
+                  className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2"
+                  onScroll={() => setLevelMenu(null)}
                 >
-                  <span className="size-3.5 shrink-0">
-                    {!value ? <Check className="size-3.5 text-accent" /> : null}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-sm text-ink">{clearLabel}</span>
-                </button>
-              ) : null}
+                  {clearLabel && !needle ? (
+                    <button
+                      type="button"
+                      data-testid="model-picker-clear"
+                      onClick={() => {
+                        onClear?.();
+                        setOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-ink/5"
+                    >
+                      <span className="size-3.5 shrink-0">
+                        {!value ? <Check className="size-3.5 text-accent" /> : null}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-sm text-ink">{clearLabel}</span>
+                    </button>
+                  ) : null}
 
-              {visible.map((group) => (
-                <section key={group.providerId}>
-                  {/* 和模型行同一套缩进：空出勾选位 + 同样的 gap，名称才会竖着对齐。 */}
-                  <div className="flex items-center gap-2 px-2 pt-3 pb-1">
-                    <span className="size-3.5 shrink-0" aria-hidden />
-                    <span className="text-2xs font-medium tracking-wide text-ink-tertiary uppercase">
-                      {group.providerName}
-                    </span>
-                  </div>
-                  {group.models.map((model) => {
-                    const current =
-                      value?.providerId === group.providerId && value.modelId === model.modelId;
-                    const levels = allowThinking ? model.thinkingLevels : [];
-                    const activeLevel =
-                      current && thinking && levels.includes(thinking as ThinkingLevel)
-                        ? (thinking as ThinkingLevel)
-                        : null;
-                    const key = rowKey(group.providerId, model.modelId);
-                    const menuOpen = levelMenu?.key === key;
-                    return (
-                      <div
-                        key={model.modelId}
-                        data-testid="model-picker-row"
-                        onMouseLeave={() =>
-                          setLevelMenu((previous) => (previous?.key === key ? null : previous))
-                        }
-                        className="group relative flex items-center gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-ink/5"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => choose(group.providerId, model)}
-                          aria-current={current ? 'true' : undefined}
-                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                        >
-                          <span className="size-3.5 shrink-0">
-                            {current ? <Check className="size-3.5 text-accent" /> : null}
-                          </span>
-                          <span className="min-w-0 flex-1 truncate text-sm text-ink">
-                            {model.modelName}
-                          </span>
-                          {model.meta ? (
-                            <span className="shrink-0 font-mono text-2xs text-ink-quaternary">
-                              {model.meta}
-                            </span>
-                          ) : null}
-                        </button>
-
-                        {levels.length > 0 ? (
+                  {visible.map((group) => (
+                    <section key={group.providerId}>
+                      {/* 和模型行同一套缩进：空出勾选位 + 同样的 gap，名称才会竖着对齐。 */}
+                      <div className="flex items-center gap-2 px-2 pt-3 pb-1">
+                        <span className="size-3.5 shrink-0" aria-hidden />
+                        <span className="text-2xs font-medium tracking-wide text-ink-tertiary uppercase">
+                          {group.providerName}
+                        </span>
+                      </div>
+                      {group.models.map((model) => {
+                        const current =
+                          value?.providerId === group.providerId && value.modelId === model.modelId;
+                        const levels = allowThinking ? model.thinkingLevels : [];
+                        const activeLevel =
+                          current && thinking && levels.includes(thinking as ThinkingLevel)
+                            ? (thinking as ThinkingLevel)
+                            : null;
+                        const key = rowKey(group.providerId, model.modelId);
+                        const menuOpen = levelMenu?.key === key;
+                        return (
                           <div
-                            className={cn(
-                              'relative shrink-0 transition-opacity',
-                              menuOpen
-                                ? 'opacity-100'
-                                : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
-                            )}
+                            key={model.modelId}
+                            data-testid="model-picker-row"
+                            onMouseLeave={() =>
+                              setLevelMenu((previous) => (previous?.key === key ? null : previous))
+                            }
+                            className="group relative flex items-center gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-ink/5"
                           >
                             <button
                               type="button"
-                              aria-label={t('models.picker.thinking')}
-                              aria-haspopup="listbox"
-                              aria-expanded={menuOpen}
-                              onClick={(event) => {
-                                if (menuOpen) {
-                                  setLevelMenu(null);
-                                  return;
-                                }
-                                // fixed + 视口坐标：菜单可以越过模态边界，也不被列表的
-                                // overflow 裁掉。右侧放不下时翻到左侧。
-                                const rect = event.currentTarget.getBoundingClientRect();
-                                const width = 144;
-                                const height = (levels.length + 1) * 32 + 8;
-                                const right = rect.right + 6 + width <= window.innerWidth - 8;
-                                setLevelMenu({
-                                  key,
-                                  top: Math.min(
-                                    rect.top,
-                                    Math.max(8, window.innerHeight - height - 8),
-                                  ),
-                                  left: right
-                                    ? rect.right + 6
-                                    : Math.max(8, rect.left - width - 6),
-                                });
-                              }}
-                              className="flex h-6 items-center gap-0.5 rounded px-1.5 text-2xs text-ink-tertiary transition-colors hover:bg-ink/10 hover:text-ink"
+                              onClick={() => choose(group.providerId, model)}
+                              aria-current={current ? 'true' : undefined}
+                              className="flex min-w-0 flex-1 items-center gap-2 text-left"
                             >
-                              {activeLevel ? levelLabel(activeLevel) : t('models.picker.defaultLevel')}
-                              <ChevronRight className="size-3" />
+                              <span className="size-3.5 shrink-0">
+                                {current ? <Check className="size-3.5 text-accent" /> : null}
+                              </span>
+                              <span className="min-w-0 flex-1 truncate text-sm text-ink">
+                                {model.modelName}
+                              </span>
+                              {model.meta ? (
+                                <span className="shrink-0 font-mono text-2xs text-ink-quaternary">
+                                  {model.meta}
+                                </span>
+                              ) : null}
                             </button>
 
-                            {menuOpen && levelMenu ? (
+                            {levels.length > 0 ? (
                               <div
-                                role="listbox"
-                                aria-label={t('models.picker.thinking')}
-                                data-testid="model-picker-levels"
-                                style={{ top: levelMenu.top, left: levelMenu.left }}
-                                className="fixed z-[60] w-36 rounded-lg border border-line bg-surface py-1 shadow-popover"
+                                className={cn(
+                                  'relative shrink-0 transition-opacity',
+                                  menuOpen
+                                    ? 'opacity-100'
+                                    : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
+                                )}
                               >
-                                <LevelOption
-                                  label={t('models.picker.defaultLevel')}
-                                  checked={!activeLevel}
-                                  onClick={() => choose(group.providerId, model, null)}
-                                />
-                                {levels.map((level) => (
-                                  <LevelOption
-                                    key={level}
-                                    label={levelLabel(level)}
-                                    checked={activeLevel === level}
-                                    onClick={() => choose(group.providerId, model, level)}
-                                  />
-                                ))}
+                                <button
+                                  type="button"
+                                  aria-label={t('models.picker.thinking')}
+                                  aria-haspopup="listbox"
+                                  aria-expanded={menuOpen}
+                                  onClick={(event) => {
+                                    if (menuOpen) {
+                                      setLevelMenu(null);
+                                      return;
+                                    }
+                                    // fixed + 视口坐标：菜单可以越过模态边界，也不被列表的
+                                    // overflow 裁掉。右侧放不下时翻到左侧。
+                                    const rect = event.currentTarget.getBoundingClientRect();
+                                    const width = 144;
+                                    const height = (levels.length + 1) * 32 + 8;
+                                    const right = rect.right + 6 + width <= window.innerWidth - 8;
+                                    setLevelMenu({
+                                      key,
+                                      top: Math.min(
+                                        rect.top,
+                                        Math.max(8, window.innerHeight - height - 8),
+                                      ),
+                                      left: right
+                                        ? rect.right + 6
+                                        : Math.max(8, rect.left - width - 6),
+                                    });
+                                  }}
+                                  className="flex h-6 items-center gap-0.5 rounded px-1.5 text-2xs text-ink-tertiary transition-colors hover:bg-ink/10 hover:text-ink"
+                                >
+                                  {activeLevel ? levelLabel(activeLevel) : t('models.picker.defaultLevel')}
+                                  <ChevronRight className="size-3" />
+                                </button>
+
+                                {menuOpen && levelMenu ? (
+                                  <div
+                                    role="listbox"
+                                    aria-label={t('models.picker.thinking')}
+                                    data-testid="model-picker-levels"
+                                    style={{ top: levelMenu.top, left: levelMenu.left }}
+                                    className="fixed z-[60] w-36 rounded-lg border border-line bg-surface py-1 shadow-popover"
+                                  >
+                                    <LevelOption
+                                      label={t('models.picker.defaultLevel')}
+                                      checked={!activeLevel}
+                                      onClick={() => choose(group.providerId, model, null)}
+                                    />
+                                    {levels.map((level) => (
+                                      <LevelOption
+                                        key={level}
+                                        label={levelLabel(level)}
+                                        checked={activeLevel === level}
+                                        onClick={() => choose(group.providerId, model, level)}
+                                      />
+                                    ))}
+                                  </div>
+                                ) : null}
                               </div>
                             ) : null}
                           </div>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </section>
-              ))}
+                        );
+                      })}
+                    </section>
+                  ))}
 
-              {visible.length === 0 ? (
-                <p className="px-3 py-8 text-center text-sm text-ink-tertiary">
-                  {t('models.picker.empty')}
-                </p>
-              ) : null}
-            </div>
-          </div>
-        </div>
-      ) : null}
+                  {visible.length === 0 ? (
+                    <p className="px-3 py-8 text-center text-sm text-ink-tertiary">
+                      {t('models.picker.empty')}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </>
   );
 }
